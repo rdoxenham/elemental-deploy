@@ -1,0 +1,56 @@
+# elemental3-deploy: where the cluster runs and how big it is. What runs on it is in
+# release.yaml, kubernetes/ and butane.yaml next to this file.
+cluster:
+  name: {{ .Name }}
+
+cloud:
+  provider: gcp
+  project: {{ .Project }}
+  region: {{ .Region }}
+  # Credentials: Application Default Credentials (gcloud auth application-default login).
+  # profile selects a separate gcloud configuration directory, e.g. a personal account next to
+  # a work one: a name (~/.config/gcloud-<name>) or a path. Log in to it once with
+  #   CLOUDSDK_CONFIG=~/.config/gcloud-<name> gcloud auth login
+  #   CLOUDSDK_CONFIG=~/.config/gcloud-<name> gcloud auth application-default login
+  # profile: personal
+  # zones: [{{ .Region }}-a, {{ .Region }}-b, {{ .Region }}-c]   # default: the first zones, up to 3
+
+network:
+  # vpcCIDR: 10.0.0.0/16   # the cluster's subnet
+  # Source addresses allowed through the external load balancer: the Kubernetes API (6443)
+  # and the ingress (80, 443). Empty means nobody.
+  apiCIDRs: [{{ join .AllowFrom ", " }}]
+  ingressCIDRs: [{{ join .AllowFrom ", " }}]
+
+controlPlane:
+  count: {{ .ControlPlanes }}   # 1, 3 or 5
+  instanceType: {{ or .ControlPlaneType "n2-standard-4" }}
+  diskSizeGB: 100
+{{ if .Pools }}
+pools:
+{{- range .Pools }}
+  - name: {{ .Name }}
+    count: {{ .Count }}
+    instanceType: {{ .InstanceType }}
+    diskSizeGB: 100
+{{- end }}
+{{ else }}
+pools: []
+#  - name: worker
+#    count: 2
+#    instanceType: n2-standard-4   # every node runs the control plane's architecture
+#    diskSizeGB: 100
+{{ end }}
+image:
+  # build: "elemental3 customize" builds a private image for the cluster (build host, disk,
+  # snapshot, image; x86_64 only, see docs/providers/gcp.md).
+  # prebuilt: boot a generic Elemental image (e.g. uploaded with image upload); the
+  # configuration is delivered at boot. Written by init: prebuilt when an image is known.
+  mode: {{ .ImageMode }}
+  # prebuilt: looked up for the release in release.yaml by default, or set one of:
+  # id: elemental-generic-rke2-manifest-1-37-2-gcp-x86-64   # name, self link or family path
+  # owner: my-images-project          # with name: the newest image of the family
+  # name: elemental-generic
+
+# tags:            # GCP labels: lowercase keys and values
+#   team: platform

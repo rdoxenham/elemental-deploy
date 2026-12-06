@@ -1,0 +1,77 @@
+#!/bin/bash
+# Builds the cluster's image with "elemental3 customize" and stores it in the storage pool.
+# Rendered by the image module; runs on the libvirt host as the SSH user, which needs
+# access to the system libvirt daemon (e.g. the libvirt group). podman runs as root with
+# passwordless sudo, else rootless (customize is root inside the container's user
+# namespace either way).
+set -euo pipefail
+
+volume="${volume}"
+pool="${pool}"
+bundle="/tmp/$volume.config.b64"
+virsh="virsh -c qemu:///system"
+
+for cmd in podman virsh qemu-img base64 tar; do
+  command -v "$cmd" >/dev/null || { echo "ERROR: $cmd is required on the libvirt host" >&2; exit 1; }
+done
+
+# asroot runs a command as root when podman does (files the container wrote are root's).
+if [ "$(id -u)" -eq 0 ]; then
+  asroot=""
+  rootless=false
+elif sudo -n true 2>/dev/null; then
+  asroot="sudo -n"
+  rootless=false
+else
+  asroot=""
+  rootless=true
+  echo "podman runs rootless as $(id -un)" >&2
+fi
+podman="$asroot podman"
+
+work=$(mktemp -d /var/tmp/elemental-deploy-build.XXXXXX)
+cleanup() {
+  # Rootless containers leave files owned by the user namespace's IDs.
+  if $rootless; then
+    podman unshare rm -rf "$work" || rm -rf "$work" || true
+  else
+    $asroot rm -rf "$work" || true
+  fi
+  rm -f "$bundle" "$0"
+}
+trap cleanup EXIT
+mkdir "$work/config"
+base64 -d "$bundle" | tar -xz -C "$work/config"
+
+# Registry errors mid-build are transient.
+for attempt in 1 2 3; do
+  if $podman run --rm --security-opt label=disable -v "$work/config:/config" \
+      "${elemental_image}" customize --type qcow2 --platform "${platform}"; then
+    break
+  fi
+  if [ "$attempt" -eq 3 ]; then
+    echo "ERROR: elemental customize failed 3 times" >&2
+    exit 1
+  fi
+  echo "elemental customize failed (attempt $attempt/3), retrying in 60s" >&2
+  sleep 60
+done
+
+image=$(ls "$work"/config/image-*.qcow2 2>/dev/null | head -n 1)
+[ -n "$image" ] || { echo "ERROR: customize produced no image-*.qcow2" >&2; exit 1; }
+# Written by the container: make it readable for the upload.
+if $rootless; then
+  podman unshare chmod a+r "$image"
+else
+  $asroot chmod a+r "$image"
+fi
+
+# Through libvirt, so no write access to the pool directory is needed. The volume's capacity
+# is the image's virtual size; the upload writes the qcow2 file as is.
+capacity=$(qemu-img info --output=json "$image" | sed -n 's/.*"virtual-size": *\([0-9]*\).*/\1/p' | head -n 1)
+[ -n "$capacity" ] || { echo "ERROR: cannot read the virtual size of $image" >&2; exit 1; }
+$virsh vol-delete --pool "$pool" "$volume" >/dev/null 2>&1 || true
+$virsh vol-create-as "$pool" "$volume" "$capacity" --format qcow2 >/dev/null
+$virsh vol-upload --pool "$pool" "$volume" "$image"
+$virsh pool-refresh "$pool" >/dev/null
+echo "built $volume in pool $pool"

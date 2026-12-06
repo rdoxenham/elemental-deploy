@@ -1,0 +1,34 @@
+# Test solution manifest: Rancher on the RKE2 1.37 core platform (SLES 16.1).
+# Rancher 2.16.0 comes from the community repository: no Rancher Prime release supports
+# Kubernetes 1.37 yet (Prime 2.15.x requires < 1.37). Switch to rancher-prime once one does.
+metadata:
+  name: rancher-test
+  version: 0.1.0
+  creationDate: "2026-12-05"
+corePlatform:
+  # Pinned: the same content as rke2-manifest:1.37 today, and what the generic image was built from.
+  image: registry.suse.com/elemental/rke2/rke2-manifest:1.37.2
+components:
+  helm:
+    charts:
+      - chart: "cert-manager"
+        version: "v1.21.3"
+        namespace: "cert-manager"
+        repository: "jetstack"
+        values:
+          crds:
+            enabled: true
+      - chart: "rancher"
+        version: "2.16.0"
+        namespace: "cattle-system"
+        repository: "rancher-latest"
+        dependsOn:
+          - name: "cert-manager"
+            type: "helm"
+    repositories:
+      - name: "jetstack"
+        url: "https://charts.jetstack.io"
+      - name: "rancher-latest"
+        url: "https://releases.rancher.com/server-charts/latest"
+      # - name: "rancher-prime"
+      #   url: "https://charts.rancher.com/server-charts/prime"

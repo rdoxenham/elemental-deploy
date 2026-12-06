@@ -1,0 +1,20 @@
+# Added by elemental3-deploy: the external load balancer forwards 80/443 to the control
+# planes, keeping the client address, and health-checks Traefik's /ping entrypoint on 8080.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: "true"
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+      - key: CriticalAddonsOnly
+        operator: Exists
+    ports:
+      traefik:
+        hostPort: 8080

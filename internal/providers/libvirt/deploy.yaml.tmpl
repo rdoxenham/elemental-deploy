@@ -1,0 +1,51 @@
+# elemental3-deploy: where the cluster runs and how big it is. What runs on it is in
+# release.yaml, kubernetes/ and butane.yaml next to this file.
+cluster:
+  name: {{ .Name }}
+
+cloud:
+  provider: libvirt
+  libvirt:
+    # The libvirt host, over SSH (keys from your SSH agent; the host must be in known_hosts).
+    uri: {{ .LibvirtURI }}
+    # pool: default                                      # a directory storage pool
+    # Only if SELinux denies QEMU the Ignition files: a pool whose directory is labelled
+    # virt_content_t (see docs/providers/local.md).
+    # ignitionPool: elemental-ignition
+    # UEFI firmware on the host. Defaults: openSUSE/SLES. Fedora: /usr/share/edk2/ovmf/OVMF_CODE.fd
+    # and OVMF_VARS.fd; Debian/Ubuntu: /usr/share/OVMF/OVMF_CODE_4M.fd and OVMF_VARS_4M.fd.
+    # firmware: /usr/share/qemu/ovmf-x86_64-4m-code.bin
+    # nvramTemplate: /usr/share/qemu/ovmf-x86_64-4m-vars.bin
+
+network:
+  # A NAT network on the libvirt host, reachable from the host. .10 is the Kubernetes API,
+  # .11 the ingress; nodes get addresses from .100.
+  vpcCIDR: 192.168.150.0/24
+
+controlPlane:
+  count: {{ .ControlPlanes }}   # 1, 3 or 5
+  instanceType: {{ or .ControlPlaneType "4x8" }}   # <vcpus>x<memory GiB>
+  diskSizeGB: 40
+{{ if .Pools }}
+pools:
+{{- range .Pools }}
+  - name: {{ .Name }}
+    count: {{ .Count }}
+    instanceType: {{ .InstanceType }}
+    diskSizeGB: 40
+{{- end }}
+{{ else }}
+pools: []
+#  - name: worker
+#    count: 2
+#    instanceType: 4x8
+#    diskSizeGB: 40
+{{ end }}
+image:
+  # build: "elemental3 customize" builds a qcow2 for the cluster on the libvirt host (needs
+  # podman there, and root or passwordless sudo for the SSH user).
+  # prebuilt: boot a generic qcow2 built once with ignition.platform.id=qemu; the whole
+  # configuration is delivered at boot. id: volume:<name> (already in the pool), or a path on
+  # this machine or a URL (uploaded to the pool).
+  mode: {{ .ImageMode }}
+  # id: volume:elemental-generic-rke2-1.37.2.qcow2

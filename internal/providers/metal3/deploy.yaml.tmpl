@@ -1,0 +1,71 @@
+# elemental3-deploy: where the cluster runs and how big it is. What runs on it is in
+# release.yaml, kubernetes/ and butane.yaml next to this file.
+cluster:
+  name: {{ .Name }}
+
+cloud:
+  provider: metal3
+  # The Metal3 management cluster (SUSE Edge style). Its kubeconfig needs a client certificate
+  # or a token (no exec plugins).
+  metal3:
+    kubeconfig: {{ or .Metal3Kubeconfig "~/.kube/config" }}
+    namespace: {{ or .Metal3Namespace "default" }}   # of the BareMetalHosts
+    # context: management
+    # BMC credentials of servers to enrol (hosts with bmc:), outside this directory:
+    #   username: admin
+    #   password: secret
+    #   bmcs:                                  # optional, per BMC address
+    #     10.0.0.101: {username: root, password: other}
+    # bmcCredentials: ~/.config/elemental-deploy/bmc.yaml
+
+network:
+  # Addresses of the nodes' network, outside its DHCP range: the Kubernetes API and the ingress,
+  # held by Elemental's MetalLB (the nodes must share an L2 network).
+  apiVIP: {{ .APIVIP }}
+  ingressVIP: {{ .IngressVIP }}
+
+# A pool's hosts are any mix of:
+#   - bmh: server-1                      a BareMetalHost an admin enrolled ("available")
+#   - bmc: redfish-virtualmedia://10.0.0.101/redfish/v1/Systems/1
+#     bootMACAddress: "aa:bb:cc:dd:ee:01"  a server to enrol (destroy removes it again)
+# or, instead of hosts, count and hostSelector: {matchLabels: {cluster-role: worker}} to pick
+# any available enrolled hosts with those labels.
+controlPlane:
+{{- if .ControlPlaneHosts }}
+  hosts:
+{{- range .ControlPlaneHosts }}
+    - bmh: {{ . }}
+{{- end }}
+{{- else }}
+  count: {{ .ControlPlanes }}   # 1, 3 or 5
+  hostSelector:
+    matchLabels: {{ .ControlPlaneSelector }}
+{{- end }}
+  # rootDeviceHints: {deviceName: /dev/nvme0n1}   # the disk to install on; per host too
+{{ if .Pools }}
+pools:
+{{- range .Pools }}
+  - name: {{ .Name }}
+{{- if .Hosts }}
+    hosts:
+{{- range .Hosts }}
+      - bmh: {{ . }}
+{{- end }}
+{{- else }}
+    count: {{ .Count }}
+    hostSelector:
+      matchLabels: {{ .Selector }}
+{{- end }}
+{{- end }}
+{{ else }}
+pools: []
+#  - name: worker
+#    count: 2
+#    hostSelector: {matchLabels: {cluster-role: worker}}
+{{ end }}
+image:
+  # A generic Elemental image for bare metal (image build --provider metal3), on an HTTP
+  # server the management cluster's Ironic can reach, and its SHA-256.
+  mode: prebuilt
+  id: {{ .ImageID }}
+  checksum: {{ .ImageChecksum }}

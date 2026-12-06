@@ -1,0 +1,17 @@
+#cloud-config
+# Build host user_data: the build script and the configuration directory, inline. No users
+# or SSH keys: nothing logs in to the build host.
+write_files:
+  - path: /opt/elemental-config.tar.gz
+    owner: root:root
+    permissions: '0600'
+    encoding: b64
+    content: ${bundle}
+  - path: /opt/elemental-build.sh
+    owner: root:root
+    permissions: '0700'
+    content: ${jsonencode(script)}
+
+# Detached, so cloud-init finishes; the script logs to /var/log/elemental-build.log.
+runcmd:
+  - 'nohup setsid /opt/elemental-build.sh </dev/null >/dev/null 2>&1 &'

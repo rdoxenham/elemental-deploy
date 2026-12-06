@@ -1,0 +1,55 @@
+# elemental3-deploy: where the cluster runs and how big it is. What runs on it is in
+# release.yaml, kubernetes/ and butane.yaml next to this file.
+cluster:
+  name: {{ .Name }}
+
+cloud:
+  provider: aws
+  region: {{ .Region }}
+  # profile: my-profile   # credentials profile of ~/.aws/config (may assume a role); default: the environment's
+  # zones: [{{ .Region }}a, {{ .Region }}b, {{ .Region }}c]   # default: the first zones, up to 3
+
+network:
+  # vpcCIDR: 10.0.0.0/16
+  # Source addresses allowed through the public load balancer: the Kubernetes API (6443)
+  # and the ingress (80, 443). Empty means nobody.
+  apiCIDRs: [{{ join .AllowFrom ", " }}]
+  ingressCIDRs: [{{ join .AllowFrom ", " }}]
+  # How services behind the ingress (e.g. Rancher) are named:
+  #   loadBalancer: the public load balancer's DNS name, shared by every service (default)
+  #   sslip: an Elastic IP per zone on the public load balancer, and a name per service,
+  #          <service>-<address>.sslip.io (no DNS needed; changing it replaces the load balancer)
+  # hostnames: loadBalancer
+
+controlPlane:
+  count: {{ .ControlPlanes }}   # 1, 3 or 5
+  instanceType: {{ or .ControlPlaneType "m7i.xlarge" }}
+  diskSizeGB: 100
+{{ if .Pools }}
+pools:
+{{- range .Pools }}
+  - name: {{ .Name }}
+    count: {{ .Count }}
+    instanceType: {{ .InstanceType }}
+    diskSizeGB: 100
+{{- end }}
+{{ else }}
+pools: []
+#  - name: worker
+#    count: 2
+#    instanceType: m7g.xlarge   # arm64 pools run the arm64 image
+#    diskSizeGB: 100
+{{ end }}
+image:
+  # build: "elemental3 customize" builds a private AMI for the cluster (build host, S3, snapshot
+  # import; needs an openSUSE Leap 16 Marketplace subscription, see docs/providers/aws.md).
+  # prebuilt: boot a generic Elemental AMI (e.g. from the AWS Marketplace); the configuration is
+  # delivered at boot. Written by init: prebuilt when an image is known for the release.
+  mode: {{ .ImageMode }}
+  # prebuilt: looked up for the release in release.yaml by default, or set one of:
+  # id: ami-0123456789abcdef0
+  # owner: "123456789012"            # with name: the newest image per architecture
+  # name: elemental-generic-3.1-*
+
+# tags:
+#   team: platform

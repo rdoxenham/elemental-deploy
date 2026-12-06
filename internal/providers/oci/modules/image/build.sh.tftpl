@@ -1,0 +1,72 @@
+#!/bin/bash
+# Builds the cluster's image with "elemental3 customize", converts it to qcow2 and uploads it
+# through the write-only PARs (rendered by the image module). Powers the host off when done.
+# The PAR URLs are credentials: never logged.
+set -euo pipefail
+exec > >(stdbuf -oL tr '\r' '\n' | tee -a /var/log/elemental-build.log >/dev/console) 2>&1
+
+log() { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"; }
+
+CONFIG=/opt/elemental-config
+QCOW_URL='${qcow_url}'
+RESULT_URL='${result_url}'
+LOG_URL='${log_url}'
+
+# From a file, not stdin: curl sends stdin chunked and Object Storage answers 501.
+put() { curl -fsS --retry 5 --retry-delay 15 --retry-all-errors -T "$1" "$2" >/dev/null; }
+
+# The log, every minute, for elemental3-deploy to show.
+( while sleep 60; do cp /var/log/elemental-build.log /tmp/elemental-build.upload && put /tmp/elemental-build.upload "$LOG_URL" || true; done ) &
+LOG_UPLOADER=$!
+
+finish() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    log "build failed with status $status"
+    printf 'failed ${build_id}' >/tmp/elemental-build.result
+  else
+    printf 'done ${build_id}' >/tmp/elemental-build.result
+  fi
+  kill "$LOG_UPLOADER" 2>/dev/null || true
+  cp /var/log/elemental-build.log /tmp/elemental-build.upload && put /tmp/elemental-build.upload "$LOG_URL" || true
+  put /tmp/elemental-build.result "$RESULT_URL" || true
+  rm -rf "$CONFIG" /opt/elemental-config.tar.gz
+  log "powering off"
+  shutdown -h +1 "image build finished" || poweroff
+}
+trap finish EXIT
+
+log "build starting"
+# Oracle Linux 9: podman and qemu-img come from ol9_appstream.
+dnf -y install podman qemu-img tar gzip || log "dnf install failed, checking commands"
+for cmd in podman qemu-img tar gzip curl; do
+  command -v "$cmd" >/dev/null || { log "ERROR: $cmd is not installed"; exit 1; }
+done
+
+mkdir -p "$CONFIG"
+tar -xzf /opt/elemental-config.tar.gz -C "$CONFIG"
+
+# label=disable: SELinux is enforcing and the build needs broad access. Registry errors
+# mid-build are transient.
+for attempt in 1 2 3; do
+  rm -f "$CONFIG"/image-*.raw
+  if podman run --rm --security-opt label=disable -v "$CONFIG:/config" \
+      "${elemental_image}" customize --type raw --platform "${platform}"; then
+    break
+  fi
+  if [ "$attempt" -eq 3 ]; then
+    log "ERROR: elemental customize failed 3 times"
+    exit 1
+  fi
+  log "elemental customize failed (attempt $attempt/3), retrying in 60s"
+  sleep 60
+done
+
+RAW=$(ls -t "$CONFIG"/image-*.raw 2>/dev/null | head -n 1)
+[ -n "$RAW" ] || { log "ERROR: customize produced no image-*.raw"; exit 1; }
+QCOW="$CONFIG/image.qcow2"
+qemu-img convert -f raw -O qcow2 "$RAW" "$QCOW"
+rm -f "$RAW"
+log "uploading the image ($(du -h "$QCOW" | cut -f1))"
+put "$QCOW" "$QCOW_URL"
+log "build finished"

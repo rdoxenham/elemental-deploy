@@ -1,0 +1,6 @@
+/build/
+# Deployment state never lives in the repository (see README "State and secrets").
+*.tfstate
+*.tfstate.*
+.terraform/
+*.auto.tfvars.json

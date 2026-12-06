@@ -1,0 +1,12 @@
+# Stand-in for the cloud images a release manifest will list. Each entry maps a
+# release manifest (release.yaml manifestURI) to the prebuilt Elemental image that
+# carries its software, per provider. deploy.yaml "image" overrides the lookup.
+#
+# The AWS entry is a name pattern and owner, not AMI IDs: images are regional and
+# copied or Marketplace AMIs have different IDs. The newest image matching the pattern
+# and each node's architecture (x86_64, arm64) is used.
+releases:
+  - manifestURI: oci://registry.example.com/elemental/release-manifest:3.1
+    aws:
+      owner: "000000000000"
+      name: elemental-generic-3.1-*

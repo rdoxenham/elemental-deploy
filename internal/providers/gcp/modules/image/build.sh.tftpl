@@ -1,0 +1,91 @@
+#!/bin/bash
+# Builds the cluster's raw image with "elemental3 customize" and writes it onto the attached
+# target disk (rendered by the image module). Run by the guest agent at every boot: builds
+# once, then powers the host off.
+set -euo pipefail
+MARK=/var/lib/elemental-build-${build_id}
+[ -e "$MARK" ] && exit 0
+touch "$MARK"
+
+# The log goes to the serial console, each line prefixed so it can be told apart from boot
+# messages: elemental3-deploy prints it while waiting and reads the result from it.
+exec > >(stdbuf -oL tr '\r' '\n' | sed -u 's/^/elemental-build: /' | tee -a /var/log/elemental-build.log >/dev/ttyS0) 2>&1
+
+log() { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"; }
+
+CONFIG=/opt/elemental-config
+RAW=""
+
+finish() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    log "build failed with status $status"
+    echo "ELEMENTAL_BUILD_FAILED ${build_id}"
+  fi
+  [ -z "$RAW" ] || rm -f "$RAW"
+  rm -rf "$CONFIG" /opt/elemental-config.tar.gz
+  log "powering off"
+  sleep 5
+  shutdown -h +1 "image build finished" || poweroff
+}
+trap finish EXIT
+
+log "build starting"
+
+export ZYPP_PCK_PRELOAD=0
+zypper -n --gpg-auto-import-keys refresh || log "zypper refresh failed, continuing"
+zypper -n install podman curl tar gzip || log "zypper install failed, checking commands"
+for cmd in podman curl tar gzip; do
+  command -v "$cmd" >/dev/null || { log "ERROR: $cmd is not installed"; exit 1; }
+done
+
+mkdir -p "$CONFIG"
+curl -fsS -H 'Metadata-Flavor: Google' \
+  'http://metadata.google.internal/computeMetadata/v1/instance/attributes/elemental-config' \
+  | base64 -d >/opt/elemental-config.tar.gz
+chmod 0600 /opt/elemental-config.tar.gz
+tar -xzf /opt/elemental-config.tar.gz -C "$CONFIG"
+
+# label=disable: SELinux may be enforcing and the build needs broad access. Registry errors
+# mid-build are transient.
+for attempt in 1 2 3; do
+  rm -f "$CONFIG"/image-*.raw
+  if podman run --rm --security-opt label=disable -v "$CONFIG:/config" \
+      "${elemental_image}" customize --type raw --platform "${platform}"; then
+    break
+  fi
+  if [ "$attempt" -eq 3 ]; then
+    log "ERROR: elemental customize failed 3 times"
+    exit 1
+  fi
+  log "elemental customize failed (attempt $attempt/3), retrying in 60s"
+  sleep 60
+done
+
+RAW=$(ls -t "$CONFIG"/image-*.raw 2>/dev/null | head -n 1)
+[ -n "$RAW" ] || { log "ERROR: customize produced no image-*.raw"; exit 1; }
+
+TARGET=""
+for c in /dev/disk/by-id/google-${device_name} /dev/disk/by-id/scsi-0Google_PersistentDisk_${device_name} /dev/disk/by-id/nvme-Google_PersistentDisk_${device_name}; do
+  if [ -e "$c" ]; then
+    TARGET=$(readlink -f "$c")
+    break
+  fi
+done
+[ -n "$TARGET" ] || { log "ERROR: the target disk ${device_name} is not attached"; exit 1; }
+if [ "$(stat -c %s "$RAW")" -gt "$(blockdev --getsize64 "$TARGET")" ]; then
+  log "ERROR: the raw image is larger than $TARGET"
+  exit 1
+fi
+
+log "writing $RAW to $TARGET"
+# The disk is new and blank: zero regions need no writing.
+dd if="$RAW" of="$TARGET" bs=4M conv=fsync,sparse status=none
+sync
+blockdev --flushbufs "$TARGET"
+if [ "$(dd if="$TARGET" bs=1 skip=512 count=8 status=none)" != "EFI PART" ]; then
+  log "ERROR: no GPT on $TARGET after writing"
+  exit 1
+fi
+log "build finished"
+echo "ELEMENTAL_BUILD_DONE ${build_id}"

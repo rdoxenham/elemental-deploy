@@ -1,0 +1,86 @@
+#!/bin/bash
+# Builds the cluster's raw image with "elemental3 customize" and uploads it to S3 for the
+# snapshot import (rendered by the image module). Powers the host off when done. On
+# failure, the end of the log is uploaded next to the image, for elemental3-deploy to show.
+set -euo pipefail
+# The log goes to the serial console too, each line prefixed so it can be told apart from
+# boot messages: elemental3-deploy prints it while waiting (through get-console-output), and
+# it shows why a build failed before the failure log could be uploaded.
+exec > >(stdbuf -oL tr '\r' '\n' | sed -u 's/^/elemental-build: /' | tee -a /var/log/elemental-build.log >/dev/ttyS0) 2>&1
+
+log() { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"; }
+
+CONFIG=/opt/elemental-config
+RAW=""
+export AWS_DEFAULT_REGION="${region}"
+
+finish() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    log "build failed with status $status"
+    if command -v aws >/dev/null; then
+      tail -n 100 /var/log/elemental-build.log >/tmp/elemental-build.failed || true
+      aws s3 cp /tmp/elemental-build.failed "s3://${bucket}/${raw_key}.failed" || true
+    fi
+  fi
+  [ -z "$RAW" ] || rm -f "$RAW"
+  rm -rf "$CONFIG" /opt/elemental-config.tar.gz
+  log "powering off"
+  shutdown -h +1 "image build finished" || poweroff
+}
+trap finish EXIT
+
+log "build starting"
+
+# Packages first: the Leap cloud image has no tar for the configuration bundle. Its mirrors
+# 404 on zypper's parallel package preload.
+export ZYPP_PCK_PRELOAD=0
+zypper -n --gpg-auto-import-keys refresh || log "zypper refresh failed, continuing"
+zypper -n install podman curl unzip tar gzip || log "zypper install failed, checking commands"
+for cmd in podman curl unzip tar gzip; do
+  command -v "$cmd" >/dev/null || { log "ERROR: $cmd is not installed"; exit 1; }
+done
+
+mkdir -p "$CONFIG"
+tar -xzf /opt/elemental-config.tar.gz -C "$CONFIG"
+
+if ! command -v aws >/dev/null; then
+  log "installing the AWS CLI"
+  workdir=$(mktemp -d)
+  curl -fsS -o "$workdir/awscliv2.zip" "https://awscli.amazonaws.com/awscli-exe-linux-${awscli_arch}.zip"
+  unzip -tq "$workdir/awscliv2.zip" >/dev/null
+  unzip -q "$workdir/awscliv2.zip" -d "$workdir"
+  "$workdir/aws/install"
+  rm -rf "$workdir"
+fi
+
+# LIST, not HEAD: the build host may not read objects. The prefix also matches the .failed
+# marker, so only an exact key counts.
+existing=$(aws s3api list-objects-v2 --bucket "${bucket}" --prefix "${raw_key}" \
+  --query "length(Contents[?Key=='${raw_key}'] || \`[]\`)" --output text)
+if [ "$existing" = "1" ]; then
+  log "image already uploaded"
+  exit 0
+fi
+
+# label=disable: SELinux is enforcing and the build needs broad access. Registry errors
+# mid-build are transient.
+for attempt in 1 2 3; do
+  rm -f "$CONFIG"/image-*.raw
+  if podman run --rm --security-opt label=disable -v "$CONFIG:/config" \
+      "${elemental_image}" customize --type raw --platform "${platform}"; then
+    break
+  fi
+  if [ "$attempt" -eq 3 ]; then
+    log "ERROR: elemental customize failed 3 times"
+    exit 1
+  fi
+  log "elemental customize failed (attempt $attempt/3), retrying in 60s"
+  sleep 60
+done
+
+RAW=$(ls -t "$CONFIG"/image-*.raw 2>/dev/null | head -n 1)
+[ -n "$RAW" ] || { log "ERROR: customize produced no image-*.raw"; exit 1; }
+log "uploading $RAW"
+aws s3 cp "$RAW" "s3://${bucket}/${raw_key}"
+log "build finished"

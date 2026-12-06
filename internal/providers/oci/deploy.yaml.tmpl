@@ -1,0 +1,48 @@
+# elemental3-deploy: where the cluster runs and how big it is. What runs on it is in
+# release.yaml, kubernetes/ and butane.yaml next to this file.
+cluster:
+  name: {{ .Name }}
+
+cloud:
+  provider: oci
+  region: {{ .Region }}
+  compartment: {{ .Compartment }}
+  # profile: DEFAULT   # profile of ~/.oci/config; default: DEFAULT
+  # zones: [ad-1, ad-2, ad-3]   # availability domains; default: the first ones, up to 3
+
+network:
+  # vpcCIDR: 10.0.0.0/16
+  # Source addresses allowed through the load balancer: the Kubernetes API (6443) and the
+  # ingress (80, 443). Empty means nobody.
+  apiCIDRs: [{{ join .AllowFrom ", " }}]
+  ingressCIDRs: [{{ join .AllowFrom ", " }}]
+
+controlPlane:
+  count: {{ .ControlPlanes }}   # 1, 3 or 5
+  instanceType: {{ or .ControlPlaneType "VM.Standard.E5.Flex:4x32" }}   # <shape>, or <flex shape>:<ocpus>x<memory GB>
+  diskSizeGB: 100   # at least 50
+{{ if .Pools }}
+pools:
+{{- range .Pools }}
+  - name: {{ .Name }}
+    count: {{ .Count }}
+    instanceType: {{ .InstanceType }}
+    diskSizeGB: 100
+{{- end }}
+{{ else }}
+pools: []
+#  - name: worker
+#    count: 2
+#    instanceType: VM.Standard.E5.Flex:4x32   # every node runs the control plane's architecture
+#    diskSizeGB: 100
+{{ end }}
+image:
+  # build: "elemental3 customize" builds a custom image for the cluster (build host, Object
+  # Storage, import; needs the OCI CLI, see docs/providers/oci.md).
+  # prebuilt: boot a generic Elemental image (e.g. uploaded with image upload); the
+  # configuration is delivered at boot. Written by init: prebuilt when an image is known.
+  mode: {{ .ImageMode }}
+  # id: ocid1.image.oc1...   # prebuilt: looked up for the release in release.yaml by default
+
+# tags:   # freeform tags
+#   team: platform

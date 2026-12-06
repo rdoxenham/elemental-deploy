@@ -1,0 +1,45 @@
+# Added by elemental3-deploy: Traefik's Service gets the ingress address {{ .IngressVIP }}
+# from MetalLB (installed by Elemental for the managed Kubernetes API address).
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    providers:
+      kubernetesIngress:
+        publishedService:
+          enabled: true
+    service:
+      spec:
+        type: LoadBalancer
+        externalTrafficPolicy: Local
+---
+# Needs the MetalLB CRDs, so it is a non-priority manifest: Elemental applies it after the
+# charts are installed.
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: ingress-ippool
+  namespace: metallb-system
+spec:
+  addresses:
+    - {{ .IngressVIP }}/32
+  avoidBuggyIPs: true
+  serviceAllocation:
+    priority: 100
+    namespaces:
+      - kube-system
+    serviceSelectors:
+      - matchExpressions:
+          - {key: app.kubernetes.io/name, operator: In, values: [rke2-traefik, traefik]}
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: ingress-l2-adv
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - ingress-ippool
