@@ -73,8 +73,8 @@ func (provider) Validate(s *spec.Spec) error {
 	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
 	if s.Cloud.Region != "" || len(s.Cloud.Zones) > 0 || s.Cloud.Profile != "" || s.Cloud.Project != "" ||
-		s.Cloud.Compartment != "" || s.Cloud.Libvirt != nil {
-		add("cloud.region, zones, profile, project, compartment and libvirt are not used by the metal3 provider")
+		s.Cloud.Compartment != "" || s.Cloud.Libvirt != nil || s.Cloud.CAPI != nil {
+		add("cloud.region, zones, profile, project, compartment, libvirt and capi are not used by the metal3 provider")
 	}
 	for i, p := range append([]spec.Pool{s.ControlPlane}, s.Pools...) {
 		field := "controlPlane"

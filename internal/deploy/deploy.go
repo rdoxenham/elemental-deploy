@@ -67,7 +67,7 @@ const (
 )
 
 // stateEntries are what deploy keeps in a state directory: removed after a destroy.
-var stateEntries = []string{"infra", "image", "nodes", tokenFile, rebuildFile, buildInputsFile, readyBuildFile, pkiDir, rancherPasswordFile, ownerFile}
+var stateEntries = []string{"infra", "image", "nodes", "capi", tokenFile, rebuildFile, buildInputsFile, readyBuildFile, pkiDir, rancherPasswordFile, ownerFile}
 
 // clusterSecrets are generated for a cluster and must not outlive it.
 var clusterSecrets = []string{tokenFile, rancherPasswordFile, pkiDir, buildInputsFile, rebuildFile, readyBuildFile}
@@ -77,6 +77,10 @@ type Options struct {
 	// StateDir holds the Terraform state and the cluster token. Default: DefaultStateDir.
 	StateDir    string
 	AutoApprove bool
+	// DryRun renders templates without applying them to the management cluster (capi provider).
+	DryRun bool
+	// OutputPath writes rendered templates to a file (capi provider).
+	OutputPath string
 	// Rebuild forces a new image build (image.mode: build), e.g. after a failed one.
 	Rebuild bool
 	// Watch makes Apply follow the cluster until it is usable, for up to WatchTimeout.
@@ -99,6 +103,7 @@ type Deployment struct {
 	imageRoot tf.Root
 	nodes     tf.Root
 	logger    log.Logger
+	catalog   *release.Catalog
 	// rebuilt is set once --rebuild has incremented the counter in this run.
 	rebuilt bool
 }
@@ -148,9 +153,11 @@ func Load(opts Options) (*Deployment, error) {
 		return nil, err
 	}
 
-	bin, err := tf.FindBinary()
-	if err != nil {
-		return nil, err
+	var bin string
+	if p.Modules() != nil {
+		if bin, err = tf.FindBinary(); err != nil {
+			return nil, err
+		}
 	}
 	env := p.Environment(s)
 	root := func(name string) tf.Root {
@@ -234,6 +241,9 @@ func (d *Deployment) exists() bool {
 // nodesDeployed reports whether any node of the cluster exists: in the nodes root, or for a
 // provider that manages its nodes, as it reports.
 func (d *Deployment) nodesDeployed(ctx context.Context) (bool, error) {
+	if mp, ok := d.provider.(providers.ManifestProvider); ok {
+		return mp.ClusterExists(ctx, d.spec)
+	}
 	if nm, ok := d.provider.(providers.NodesManager); ok {
 		return nm.NodesExist(ctx, d.spec)
 	}
@@ -256,6 +266,9 @@ func (d *Deployment) removeState(entries []string) error {
 // prepared and the build runs during apply. Nodes are planned during apply, once the
 // infrastructure exists.
 func (d *Deployment) Plan(ctx context.Context) error {
+	if mp, ok := d.provider.(providers.ManifestProvider); ok {
+		return d.planManifestProvider(ctx, mp)
+	}
 	if err := d.check(ctx); err != nil {
 		return err
 	}
@@ -310,6 +323,9 @@ func (d *Deployment) Plan(ctx context.Context) error {
 // builds or prepares the image if the provider has an image step, and creates or updates
 // the nodes.
 func (d *Deployment) Apply(ctx context.Context) error {
+	if mp, ok := d.provider.(providers.ManifestProvider); ok {
+		return d.applyManifestProvider(ctx, mp)
+	}
 	if err := d.check(ctx); err != nil {
 		return err
 	}
@@ -504,6 +520,9 @@ const cliName = "elemental3-deploy"
 // Watch follows the cluster until it is usable or timeout passes: the Kubernetes API, every
 // node Ready, every chart of release.yaml installed and Rancher, if enabled, answering.
 func (d *Deployment) Watch(ctx context.Context, timeout time.Duration) error {
+	if mp, ok := d.provider.(providers.ManifestProvider); ok {
+		return d.watchManifestProvider(ctx, mp, timeout)
+	}
 	clusterPKI, err := d.clusterPKI(false)
 	if err != nil {
 		return err
@@ -594,6 +613,9 @@ func (d *Deployment) manifestObjects(infra providers.Infra) ([]watch.Object, err
 // Destroy removes the nodes, the image and the infrastructure. The variables of the last
 // apply are reused: destroying must not need a render or a build.
 func (d *Deployment) Destroy(ctx context.Context) error {
+	if mp, ok := d.provider.(providers.ManifestProvider); ok {
+		return d.destroyManifestProvider(ctx, mp)
+	}
 	stop, err := d.keepSession(ctx)
 	if err != nil {
 		return err
@@ -695,7 +717,7 @@ func (d *Deployment) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	catalog, err := release.Fetch(ctx, d.manifestURIForFetch(sel.ManifestURI))
+	catalog, err := d.releaseCatalog(ctx, sel.ManifestURI)
 	if err != nil {
 		return err
 	}
@@ -740,6 +762,18 @@ func (d *Deployment) check(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (d *Deployment) releaseCatalog(ctx context.Context, manifestURI string) (*release.Catalog, error) {
+	if d.catalog != nil {
+		return d.catalog, nil
+	}
+	cat, err := release.Fetch(ctx, d.manifestURIForFetch(manifestURI))
+	if err != nil {
+		return nil, err
+	}
+	d.catalog = cat
+	return cat, nil
 }
 
 // manifestURIForFetch makes a relative file:// manifest URI relative to the configuration
@@ -1073,6 +1107,9 @@ func (d *Deployment) clusterPKI(create bool) (*pki.PKI, error) {
 // Kubeconfig writes a cluster-admin kubeconfig for the cluster, signed with its client CA:
 // no access to the nodes is needed. It reaches the Kubernetes API at its public address.
 func (d *Deployment) Kubeconfig(ctx context.Context, w io.Writer) error {
+	if mp, ok := d.provider.(providers.ManifestProvider); ok {
+		return d.kubeconfigManifestProvider(ctx, mp, w)
+	}
 	clusterPKI, err := d.clusterPKI(false)
 	if err != nil {
 		return err

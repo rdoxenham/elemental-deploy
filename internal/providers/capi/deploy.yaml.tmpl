@@ -1,0 +1,67 @@
+# elemental3-deploy: Cluster API + CAPRKE2 deployment for Rancher 2.16.
+# What runs on the cluster stays in release.yaml, kubernetes/ and butane.yaml next to this file.
+cluster:
+  name: {{ .Name }}
+
+cloud:
+  provider: capi
+{{- if eq .CAPIInfra "aws" }}
+  region: {{ .Region }}
+{{- end }}
+  capi:
+    kubeconfig: {{ or .CAPIKubeconfig "~/.kube/config" }}
+    namespace: {{ or .CAPINamespace "fleet-default" }}
+    rancherAutoImport: true
+    infrastructure:
+      name: {{ .CAPIInfra }}
+{{- if eq .CAPIInfra "metal3" }}
+      metal3:
+        automatedCleaningMode: metadata
+{{- else if eq .CAPIInfra "aws" }}
+      aws:
+        identityName: default
+        # sshKeyName: my-key
+        # s3Bucket: my-capi-ignition-bucket
+{{- end }}
+
+{{- if eq .CAPIInfra "metal3" }}
+network:
+  apiVIP: {{ .APIVIP }}
+{{- if .IngressVIP }}
+  ingressVIP: {{ .IngressVIP }}
+{{- end }}
+{{- end }}
+
+controlPlane:
+  count: {{ .ControlPlanes }}
+{{- if eq .CAPIInfra "metal3" }}
+{{- if .HasCPSelector }}
+  hostSelector:
+    matchLabels: {{ .ControlPlaneSelector }}
+{{- end }}
+{{- else }}
+  instanceType: {{ or .ControlPlaneType "m7i.xlarge" }}
+  diskSizeGB: 100
+{{- end }}
+{{ if .Pools }}
+pools:
+{{- range .Pools }}
+  - name: {{ .Name }}
+    count: {{ .Count }}
+{{- if eq $.CAPIInfra "metal3" }}
+    hostSelector:
+      matchLabels: {{ .Selector }}
+{{- else }}
+    instanceType: {{ .InstanceType }}
+    diskSizeGB: 100
+{{- end }}
+{{- end }}
+{{ else }}
+pools: []
+{{ end }}
+image:
+  mode: prebuilt
+  id: {{ .ImageID }}
+{{- if eq .CAPIInfra "metal3" }}
+  checksum: {{ .ImageChecksum }}
+{{- end }}

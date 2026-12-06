@@ -250,6 +250,9 @@ func HostFieldErrors(s *spec.Spec) []error {
 	if s.Cloud.Metal3 != nil {
 		errs = append(errs, errors.New("cloud.metal3 is only used by the metal3 provider"))
 	}
+	if s.Cloud.CAPI != nil {
+		errs = append(errs, errors.New("cloud.capi is only used by the capi provider"))
+	}
 	if s.Network.APIVIP != "" || s.Network.IngressVIP != "" {
 		errs = append(errs, fmt.Errorf("network.apiVIP and network.ingressVIP are only set for the metal3 provider: %s provides its own", s.Cloud.Provider))
 	}
@@ -296,4 +299,35 @@ func PlatformForArch(arch string) (string, error) {
 		return "linux/arm64", nil
 	}
 	return "", fmt.Errorf("unsupported architecture %q", arch)
+}
+
+// ManifestInput is the input to a ManifestProvider.
+type ManifestInput struct {
+	Spec              *spec.Spec
+	PreparedFiles     map[string]string
+	KubernetesVersion string
+	Image             spec.Image
+	Endpoints         configdir.Endpoints
+	Logger            log.Logger
+}
+
+// ManifestProvider is implemented by providers that synthesize and apply declarative Kubernetes
+// / Cluster API manifests against a management cluster instead of running Terraform modules.
+type ManifestProvider interface {
+	// RenderManifests converts the prepared Elemental configuration directory into multi-document
+	// YAML manifests ready for kubectl or server-side apply.
+	RenderManifests(ctx context.Context, in ManifestInput) ([]byte, error)
+	// CheckManagementCluster verifies CRDs and connectivity on the management cluster.
+	CheckManagementCluster(ctx context.Context, s *spec.Spec, logger log.Logger) error
+	// ApplyManifests server-side applies the rendered manifests to the management cluster.
+	ApplyManifests(ctx context.Context, s *spec.Spec, manifests []byte, logger log.Logger) error
+	// DestroyCluster deletes the cluster from the management cluster and waits until it is gone.
+	DestroyCluster(ctx context.Context, s *spec.Spec, logger log.Logger) error
+	// ClusterExists reports whether the cluster exists on the management cluster.
+	ClusterExists(ctx context.Context, s *spec.Spec) (bool, error)
+	// FetchKubeconfig retrieves the admin kubeconfig for the workload cluster from the management cluster.
+	FetchKubeconfig(ctx context.Context, s *spec.Spec) ([]byte, error)
+	// WaitMachines waits until every machine the spec asks for (control planes and pools) is
+	// running with a node, and returns the nodes' names.
+	WaitMachines(ctx context.Context, s *spec.Spec, logger log.Logger) ([]string, error)
 }

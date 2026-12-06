@@ -264,6 +264,8 @@ OCI custom image, a pool volume); see
   [docs/providers/gcp.md](docs/providers/gcp.md).
 - `oci` (experimental): Oracle Cloud with one public Network Load Balancer, see
   [docs/providers/oci.md](docs/providers/oci.md).
+- `capi` (experimental): Cluster API with CAPRKE2 on a management cluster (e.g. Rancher with
+  Turtles), Metal3 infrastructure, see [docs/providers/capi.md](docs/providers/capi.md).
 - `metal3` (experimental): servers enrolled in a Metal3 management cluster (SUSE Edge style),
   provisioned with Ironic, see [docs/providers/metal3.md](docs/providers/metal3.md).
 - `libvirt`: virtual machines on a libvirt host over SSH, see [docs/providers/libvirt.md](docs/providers/libvirt.md).

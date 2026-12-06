@@ -33,6 +33,7 @@ import (
 
 	"github.com/suse/elemental-deploy/internal/deploy"
 	_ "github.com/suse/elemental-deploy/internal/providers/aws"
+	_ "github.com/suse/elemental-deploy/internal/providers/capi"
 	_ "github.com/suse/elemental-deploy/internal/providers/gcp"
 	_ "github.com/suse/elemental-deploy/internal/providers/libvirt"
 	_ "github.com/suse/elemental-deploy/internal/providers/metal3"
@@ -82,8 +83,15 @@ func runCommand(name, usage string, run func(*deploy.Deployment, context.Context
 	if name == "apply" {
 		flags = append(flags,
 			&cli.BoolFlag{Name: "rebuild", Usage: "Build the image again (image.mode: build), e.g. after a failed build"},
+			&cli.BoolFlag{Name: "dry-run", Usage: "Render templates without applying them (capi provider)"},
+			&cli.StringFlag{Name: "output", Aliases: []string{"o"}, Usage: "Write rendered templates to this file (capi provider)"},
 			&cli.BoolFlag{Name: "watch", Aliases: []string{"wait"}, Usage: "Follow the cluster until it is usable (as the watch command)"},
 			&cli.DurationFlag{Name: "watch-timeout", Aliases: []string{"wait-timeout"}, Usage: "Give up watching after this long", Value: 45 * time.Minute},
+		)
+	}
+	if name == "plan" {
+		flags = append(flags,
+			&cli.BoolFlag{Name: "dry-run", Usage: "Skip live management cluster checks (capi provider)"},
 		)
 	}
 	return &cli.Command{
@@ -91,14 +99,17 @@ func runCommand(name, usage string, run func(*deploy.Deployment, context.Context
 		Usage: usage,
 		Flags: flags,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			logger := newLogger(cmd)
 			d, err := deploy.Load(deploy.Options{
 				ConfigDir:    cmd.String("config-dir"),
 				StateDir:     cmd.String("state-dir"),
 				AutoApprove:  cmd.Bool("yes"),
+				DryRun:       cmd.Bool("dry-run"),
+				OutputPath:   cmd.String("output"),
 				Rebuild:      cmd.Bool("rebuild"),
 				Watch:        cmd.Bool("watch"),
 				WatchTimeout: cmd.Duration("watch-timeout"),
-				Logger:       newLogger(cmd),
+				Logger:       logger,
 				Stdin:        os.Stdin,
 				Stdout:       os.Stdout,
 				Stderr:       os.Stderr,

@@ -64,6 +64,9 @@ func initCommand() *cli.Command {
 			&cli.StringFlag{Name: "compartment", Usage: "Compartment OCID (oci; default: $OCI_COMPARTMENT_ID)"},
 			&cli.StringFlag{Name: "metal3-kubeconfig", Usage: "Kubeconfig of the Metal3 management cluster (metal3; default: ~/.kube/config)"},
 			&cli.StringFlag{Name: "metal3-namespace", Usage: "Namespace of the BareMetalHosts (metal3; default: default)"},
+			&cli.StringFlag{Name: "capi-infra", Usage: "CAPI infrastructure provider: metal3 or aws (capi; default: metal3)", Value: "metal3"},
+			&cli.StringFlag{Name: "capi-kubeconfig", Usage: "Kubeconfig of the Rancher 2.16 / CAPI management cluster (capi; default: ~/.kube/config)"},
+			&cli.StringFlag{Name: "capi-namespace", Usage: "Namespace on the management cluster (capi; default: fleet-default)"},
 			&cli.StringSliceFlag{Name: "control-plane-hosts", Usage: "BareMetalHosts of the control plane (metal3; comma-separated or repeated)"},
 			&cli.StringFlag{Name: "control-plane-selector", Usage: "Pick --control-planes enrolled hosts by label, e.g. cluster-role=control-plane (metal3)"},
 			&cli.StringFlag{Name: "api-vip", Usage: "Kubernetes API address on the nodes' network (metal3)"},
@@ -210,7 +213,7 @@ func runInit(ctx context.Context, cmd *cli.Command) error {
 		manifestURI, _ = configdir.ManifestURI(map[string]string{configdir.ReleasePath: string(data)})
 	}
 	imageMode := cmd.String("image-mode")
-	if p.Name() == "metal3" {
+	if p.Name() == "metal3" || p.Name() == "capi" {
 		imageMode = spec.ImagePrebuilt // the image comes from --image-id
 	}
 	if imageMode == "" {
@@ -261,7 +264,7 @@ func runInit(ctx context.Context, cmd *cli.Command) error {
 	if enabled := cmd.StringSlice("enable"); len(enabled) > 0 {
 		logger.Info("Enabled %s", strings.Join(enabled, ", "))
 	}
-	if len(cmd.StringSlice("allow-from")) == 0 && p.Name() != "metal3" && p.Name() != "libvirt" {
+	if len(cmd.StringSlice("allow-from")) == 0 && p.Name() != "metal3" && p.Name() != "libvirt" && p.Name() != "capi" {
 		logger.Warn("No --allow-from given: nobody can reach the Kubernetes API or the ingress until " +
 			"network.apiCIDRs and network.ingressCIDRs are set in " + spec.FileName)
 	}
@@ -296,6 +299,8 @@ func renderSpec(cmd *cli.Command, p providers.Provider, dir, imageMode string) (
 	}
 	region, libvirtURI := cmd.String("region"), cmd.String("libvirt-uri")
 	project, compartment := cmd.String("project"), cmd.String("compartment")
+	capiInfra := cmd.String("capi-infra")
+
 	switch p.Name() {
 	case "aws":
 		if region == "" {
@@ -332,6 +337,29 @@ func renderSpec(cmd *cli.Command, p providers.Provider, dir, imageMode string) (
 		}
 		if len(missing) > 0 {
 			return nil, fmt.Errorf("the metal3 provider needs %s", strings.Join(missing, ", "))
+		}
+	case "capi":
+		var required []string
+		switch capiInfra {
+		case "metal3":
+			required = []string{"api-vip", "image-id", "image-checksum"}
+		case "aws":
+			region = firstNonEmpty(region, os.Getenv("AWS_REGION"), os.Getenv("AWS_DEFAULT_REGION"))
+			if region == "" {
+				required = append(required, "region")
+			}
+			required = append(required, "image-id")
+		default:
+			return nil, fmt.Errorf("unsupported --capi-infra %q (supported: metal3, aws)", capiInfra)
+		}
+		var missing []string
+		for _, f := range required {
+			if f == "region" || !cmd.IsSet(f) {
+				missing = append(missing, "--"+f)
+			}
+		}
+		if len(missing) > 0 {
+			return nil, fmt.Errorf("the capi provider with --capi-infra %s needs %s", capiInfra, strings.Join(missing, ", "))
 		}
 	}
 
@@ -376,6 +404,10 @@ func renderSpec(cmd *cli.Command, p providers.Provider, dir, imageMode string) (
 		"IngressVIP":           cmd.String("ingress-vip"),
 		"ImageID":              cmd.String("image-id"),
 		"ImageChecksum":        cmd.String("image-checksum"),
+		"CAPIInfra":            capiInfra,
+		"CAPIKubeconfig":       cmd.String("capi-kubeconfig"),
+		"CAPINamespace":        cmd.String("capi-namespace"),
+		"HasCPSelector":        cmd.IsSet("control-plane-selector"),
 	}); err != nil {
 		return nil, err
 	}

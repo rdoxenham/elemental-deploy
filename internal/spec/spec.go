@@ -81,6 +81,62 @@ type Cloud struct {
 	Compartment string `yaml:"compartment,omitempty"`
 	// Metal3 is the management cluster of the metal3 provider.
 	Metal3 *Metal3 `yaml:"metal3,omitempty"`
+	// CAPI configures Rancher 2.16 / Cluster API + CAPRKE2 deployments.
+	CAPI *CAPI `yaml:"capi,omitempty"`
+}
+
+// CAPI configures the management cluster and Cluster API providers.
+type CAPI struct {
+	// Kubeconfig of the Rancher 2.16 / CAPI management cluster. Default: $KUBECONFIG, ~/.kube/config.
+	Kubeconfig string `yaml:"kubeconfig,omitempty"`
+	// Context of the kubeconfig. Default: its current context.
+	Context string `yaml:"context,omitempty"`
+	// Namespace on the management cluster where CAPI objects live. Default: fleet-default.
+	Namespace string `yaml:"namespace,omitempty"`
+	// RancherAutoImport labels the CAPI Cluster with cluster-api.cattle.io/rancher-auto-import=true.
+	// Default: true.
+	RancherAutoImport *bool `yaml:"rancherAutoImport,omitempty"`
+	// RKE2Version overrides the RKE2 version derived from release.yaml (e.g. v1.37.2+rke2r1).
+	RKE2Version string `yaml:"rke2Version,omitempty"`
+	// PodCIDR and ServiceCIDR for Cluster.spec.clusterNetwork.
+	PodCIDR     string `yaml:"podCIDR,omitempty"`
+	ServiceCIDR string `yaml:"serviceCIDR,omitempty"`
+	// ControlPlaneAPIVersion and BootstrapAPIVersion default to v1beta2.
+	ControlPlaneAPIVersion string `yaml:"controlPlaneAPIVersion,omitempty"`
+	BootstrapAPIVersion    string `yaml:"bootstrapAPIVersion,omitempty"`
+	// Infrastructure selects and configures the CAPI infrastructure provider (metal3, aws).
+	Infrastructure CAPIInfrastructure `yaml:"infrastructure"`
+}
+
+type CAPIInfrastructure struct {
+	// Name is the CAPI infrastructure provider: "metal3" or "aws".
+	Name string `yaml:"name"`
+	// APIVersion overrides the provider's default (metal3: v1beta1, aws: v1beta2).
+	APIVersion string      `yaml:"apiVersion,omitempty"`
+	Metal3     *CAPIMetal3 `yaml:"metal3,omitempty"`
+	AWS        *CAPIAWS    `yaml:"aws,omitempty"`
+}
+
+type CAPIMetal3 struct {
+	// AutomatedCleaningMode for Metal3MachineTemplate: "metadata" (default) or "disabled".
+	AutomatedCleaningMode string `yaml:"automatedCleaningMode,omitempty"`
+}
+
+type CAPIAWS struct {
+	// IdentityName is the AWSClusterControllerIdentity name. Default: "default".
+	IdentityName string `yaml:"identityName,omitempty"`
+	// IdentityKind defaults to "AWSClusterControllerIdentity".
+	IdentityKind string `yaml:"identityKind,omitempty"`
+	// SSHKeyName is an optional EC2 key pair name in the target region.
+	SSHKeyName string `yaml:"sshKeyName,omitempty"`
+	// ControlPlaneIAMInstanceProfile defaults to "control-plane.cluster-api-provider-aws.sigs.k8s.io".
+	ControlPlaneIAMInstanceProfile string `yaml:"controlPlaneIAMInstanceProfile,omitempty"`
+	// NodeIAMInstanceProfile defaults to "nodes.cluster-api-provider-aws.sigs.k8s.io".
+	NodeIAMInstanceProfile string `yaml:"nodeIAMInstanceProfile,omitempty"`
+	// IgnitionStorageType is "UnencryptedUserData" (default without S3Bucket) or "ClusterObjectStore".
+	IgnitionStorageType string `yaml:"ignitionStorageType,omitempty"`
+	// S3Bucket configures AWSCluster.spec.s3Bucket for Ignition > 16 KiB (ClusterObjectStore).
+	S3Bucket string `yaml:"s3Bucket,omitempty"`
 }
 
 // Metal3 is where the BareMetalHosts are: a Kubernetes cluster running Metal3.
@@ -273,6 +329,67 @@ func (s *Spec) setDefaults() {
 			l.NVRAMTemplate = "/usr/share/qemu/ovmf-x86_64-4m-vars.bin"
 		}
 	}
+	if s.Cloud.CAPI != nil {
+		c := s.Cloud.CAPI
+		if c.Namespace == "" {
+			c.Namespace = "fleet-default"
+		}
+		if c.RancherAutoImport == nil {
+			t := true
+			c.RancherAutoImport = &t
+		}
+		if c.PodCIDR == "" {
+			c.PodCIDR = "10.42.0.0/16"
+		}
+		if c.ServiceCIDR == "" {
+			c.ServiceCIDR = "10.43.0.0/16"
+		}
+		if c.ControlPlaneAPIVersion == "" {
+			c.ControlPlaneAPIVersion = "controlplane.cluster.x-k8s.io/v1beta2"
+		}
+		if c.BootstrapAPIVersion == "" {
+			c.BootstrapAPIVersion = "bootstrap.cluster.x-k8s.io/v1beta2"
+		}
+		switch c.Infrastructure.Name {
+		case "metal3":
+			if c.Infrastructure.APIVersion == "" {
+				c.Infrastructure.APIVersion = "infrastructure.cluster.x-k8s.io/v1beta1"
+			}
+			if c.Infrastructure.Metal3 == nil {
+				c.Infrastructure.Metal3 = &CAPIMetal3{}
+			}
+			if c.Infrastructure.Metal3.AutomatedCleaningMode == "" {
+				c.Infrastructure.Metal3.AutomatedCleaningMode = "metadata"
+			}
+		case "aws":
+			if c.Infrastructure.APIVersion == "" {
+				c.Infrastructure.APIVersion = "infrastructure.cluster.x-k8s.io/v1beta2"
+			}
+			if c.Infrastructure.AWS == nil {
+				c.Infrastructure.AWS = &CAPIAWS{}
+			}
+			a := c.Infrastructure.AWS
+			if a.IdentityKind == "" {
+				a.IdentityKind = "AWSClusterControllerIdentity"
+			}
+			if a.IdentityName == "" {
+				a.IdentityName = "default"
+			}
+			if a.ControlPlaneIAMInstanceProfile == "" {
+				a.ControlPlaneIAMInstanceProfile = "control-plane.cluster-api-provider-aws.sigs.k8s.io"
+			}
+			if a.NodeIAMInstanceProfile == "" {
+				a.NodeIAMInstanceProfile = "nodes.cluster-api-provider-aws.sigs.k8s.io"
+			}
+			if a.IgnitionStorageType == "" {
+				if a.S3Bucket != "" {
+					a.IgnitionStorageType = "ClusterObjectStore"
+				} else {
+					a.IgnitionStorageType = "UnencryptedUserData"
+				}
+			}
+		}
+	}
 	if s.Network.VPCCIDR == "" {
 		s.Network.VPCCIDR = defaultVPCCIDR
 	}
@@ -316,13 +433,14 @@ func (s *Spec) Validate() error {
 	}
 
 	cp := s.ControlPlane
+	needsInstanceType := !(s.Cloud.Provider == "capi" && s.Cloud.CAPI != nil && s.Cloud.CAPI.Infrastructure.Name == "metal3")
 	if cp.Name != "" {
 		add("controlPlane.name is not used; control-plane nodes are named <cluster>-cp-NN")
 	}
 	if cp.Count < 1 || cp.Count%2 == 0 {
 		add("controlPlane.count must be odd (1, 3, 5...) for etcd quorum, got %d", cp.Count)
 	}
-	validatePool(add, "controlPlane", cp)
+	validatePool(add, "controlPlane", cp, needsInstanceType)
 
 	seen := map[string]bool{"cp": true}
 	for i, p := range s.Pools {
@@ -337,7 +455,7 @@ func (s *Spec) Validate() error {
 		if p.Count < 0 {
 			add("%s.count must not be negative", field)
 		}
-		validatePool(add, field, p)
+		validatePool(add, field, p, needsInstanceType)
 	}
 
 	img := s.Image
@@ -382,7 +500,7 @@ func (s *Spec) UsesHosts() bool {
 	return false
 }
 
-func validatePool(add func(string, ...any), field string, p Pool) {
+func validatePool(add func(string, ...any), field string, p Pool, needsInstanceType bool) {
 	seen := map[string]bool{}
 	for i, h := range p.Hosts {
 		f := fmt.Sprintf("%s.hosts[%d]", field, i)
@@ -417,6 +535,9 @@ func validatePool(add func(string, ...any), field string, p Pool) {
 		if p.Count < 1 && field != "controlPlane" {
 			add("%s.count is the number of hosts to pick with the hostSelector", field)
 		}
+		return
+	}
+	if !needsInstanceType {
 		return
 	}
 	if p.InstanceType == "" {

@@ -270,3 +270,86 @@ func (c *Client) Delete(ctx context.Context, path string) error {
 	}
 	return nil
 }
+
+// APIResource describes one resource returned by Kubernetes API discovery.
+type APIResource struct {
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	Namespaced bool   `json:"namespaced"`
+}
+
+// Discover lists the API resources of apiVersion (e.g. "v1" or "cluster.x-k8s.io/v1beta2").
+func (c *Client) Discover(ctx context.Context, apiVersion string) ([]APIResource, error) {
+	p := "/apis/" + apiVersion
+	if !strings.Contains(apiVersion, "/") {
+		p = "/api/" + apiVersion
+	}
+	var list struct {
+		Resources []APIResource `json:"resources"`
+	}
+	if err := c.Get(ctx, p, &list); err != nil {
+		return nil, err
+	}
+	return list.Resources, nil
+}
+
+// ObjectPath resolves the REST path of a Kubernetes object using API discovery.
+func (c *Client) ObjectPath(ctx context.Context, cache map[string][]APIResource, apiVersion, kind, namespace, name string) (string, error) {
+	resources, ok := cache[apiVersion]
+	if !ok {
+		var err error
+		resources, err = c.Discover(ctx, apiVersion)
+		if err != nil {
+			return "", fmt.Errorf("discovering %s (is the provider installed?): %w", apiVersion, err)
+		}
+		cache[apiVersion] = resources
+	}
+	for _, r := range resources {
+		if r.Kind != kind || strings.Contains(r.Name, "/") {
+			continue
+		}
+		base := "/apis/" + apiVersion
+		if !strings.Contains(apiVersion, "/") {
+			base = "/api/" + apiVersion
+		}
+		if r.Namespaced {
+			if namespace == "" {
+				namespace = "default"
+			}
+			return fmt.Sprintf("%s/namespaces/%s/%s/%s", base, namespace, r.Name, name), nil
+		}
+		return fmt.Sprintf("%s/%s/%s", base, r.Name, name), nil
+	}
+	return "", fmt.Errorf("kind %s not found in %s", kind, apiVersion)
+}
+
+// ApplyYAML creates or updates an object from raw YAML bytes via server-side apply.
+func (c *Client) ApplyYAML(ctx context.Context, path, fieldManager string, rawYAML []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch,
+		c.Server+path+"?fieldManager="+fieldManager+"&force=true", bytes.NewReader(rawYAML))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/apply-patch+yaml")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if resp.StatusCode >= 300 {
+		var status struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(data, &status)
+		if status.Message == "" {
+			status.Message = strings.TrimSpace(string(data))
+		}
+		return &APIError{Status: resp.StatusCode, Message: status.Message}
+	}
+	return nil
+}

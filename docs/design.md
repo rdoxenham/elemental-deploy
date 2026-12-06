@@ -118,6 +118,15 @@ deploy.yaml + configuration directory
   through a small Kubernetes client (`internal/kube`, kubeconfig with a certificate or a token),
   with a label, an annotation and a consumer reference marking a cluster's hosts. Its infra root
   only records the VIPs. Prebuilt images only (a URL and a checksum).
+- **capi provider** (2026-12-06): no Terraform: the provider renders Cluster API objects
+  (`Cluster`, `Metal3Cluster`, `RKE2ControlPlane`, `Metal3MachineTemplate`/`Metal3DataTemplate`,
+  `MachineDeployment`/`RKE2ConfigTemplate`) and server-side applies them to a management cluster
+  (`providers.ManifestProvider`); CAPRKE2 owns RKE2's configuration, joining and start, CAPM3
+  claims enrolled hosts by `hostSelector`. Each node's rendered Elemental Ignition is translated
+  into Butane `additionalUserData`, minus Elemental's RKE2 configuration step; the charts and
+  manifests (the API VIP's included) keep Elemental's own rollout, on the initialising control
+  plane, for consistency with the other providers. See docs/providers/capi.md for what differs
+  from a standard CAPRKE2 setup and the open issues.
 - **Platform files on control planes** (`Infra.ServerFiles`): what the infrastructure needs on the
   nodes behind its load balancers is written through each control plane's own Ignition config, in
   both image modes, so the user's `butane.yaml` and the image stay untouched (GCP's local routes).
