@@ -240,6 +240,13 @@ type NodesManager interface {
 	CheckNodes(ctx context.Context, s *spec.Spec) error
 }
 
+// ClusterConfigUploader is implemented by NodesManager providers whose Infra has a
+// ClusterConfigURL: there is no nodes root module to upload the shared configuration, so the
+// provider does it before the nodes are provisioned. Destroying the nodes removes it.
+type ClusterConfigUploader interface {
+	UploadClusterConfig(ctx context.Context, s *spec.Spec, config []byte, logger log.Logger) error
+}
+
 // HostFieldErrors are the errors for deploy.yaml fields that only providers of existing machines
 // (metal3) use, for providers that create machines.
 func HostFieldErrors(s *spec.Spec) []error {
@@ -249,6 +256,9 @@ func HostFieldErrors(s *spec.Spec) []error {
 	}
 	if s.Cloud.Metal3 != nil {
 		errs = append(errs, errors.New("cloud.metal3 is only used by the metal3 provider"))
+	}
+	if s.Cloud.NICo != nil {
+		errs = append(errs, errors.New("cloud.nico is only used by the nico provider"))
 	}
 	if s.Cloud.CAPI != nil {
 		errs = append(errs, errors.New("cloud.capi is only used by the capi provider"))

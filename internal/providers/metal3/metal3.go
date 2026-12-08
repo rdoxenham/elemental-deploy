@@ -73,8 +73,8 @@ func (provider) Validate(s *spec.Spec) error {
 	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
 	if s.Cloud.Region != "" || len(s.Cloud.Zones) > 0 || s.Cloud.Profile != "" || s.Cloud.Project != "" ||
-		s.Cloud.Compartment != "" || s.Cloud.Libvirt != nil || s.Cloud.CAPI != nil {
-		add("cloud.region, zones, profile, project, compartment, libvirt and capi are not used by the metal3 provider")
+		s.Cloud.Compartment != "" || s.Cloud.Libvirt != nil || s.Cloud.CAPI != nil || s.Cloud.NICo != nil {
+		add("cloud.region, zones, profile, project, compartment, libvirt, nico and capi are not used by the metal3 provider")
 	}
 	for i, p := range append([]spec.Pool{s.ControlPlane}, s.Pools...) {
 		field := "controlPlane"
@@ -89,6 +89,9 @@ func (provider) Validate(s *spec.Spec) error {
 			add("%s.instanceType is not used on bare metal", field)
 		}
 		for j, h := range p.Hosts {
+			if h.Machine != "" {
+				add("%s.hosts[%d].machine is a NICo machine (nico provider): use bmh or bmc", field, j)
+			}
 			if h.BMC != "" && !strings.Contains(h.BMC, "://") {
 				add("%s.hosts[%d].bmc must be a BMC address such as redfish-virtualmedia://10.0.0.101/redfish/v1/Systems/1, got %q", field, j, h.BMC)
 			}

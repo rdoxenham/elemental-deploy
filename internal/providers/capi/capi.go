@@ -67,8 +67,8 @@ func (provider) Validate(s *spec.Spec) error {
 	if s.Cloud.CAPI == nil {
 		return errors.New("cloud.capi is required for the capi provider")
 	}
-	if s.Cloud.Libvirt != nil || s.Cloud.Metal3 != nil || s.Cloud.Project != "" || s.Cloud.Compartment != "" {
-		add("cloud.libvirt, metal3, project and compartment are not used by the capi provider (configure cloud.capi instead)")
+	if s.Cloud.Libvirt != nil || s.Cloud.Metal3 != nil || s.Cloud.NICo != nil || s.Cloud.Project != "" || s.Cloud.Compartment != "" {
+		add("cloud.libvirt, metal3, nico, project and compartment are not used by the capi provider (configure cloud.capi instead)")
 	}
 	if s.Image.Build() {
 		add("image.mode: build is not used by the capi provider: build a generic image once with " +

@@ -64,14 +64,17 @@ func initCommand() *cli.Command {
 			&cli.StringFlag{Name: "compartment", Usage: "Compartment OCID (oci; default: $OCI_COMPARTMENT_ID)"},
 			&cli.StringFlag{Name: "metal3-kubeconfig", Usage: "Kubeconfig of the Metal3 management cluster (metal3; default: ~/.kube/config)"},
 			&cli.StringFlag{Name: "metal3-namespace", Usage: "Namespace of the BareMetalHosts (metal3; default: default)"},
+			&cli.StringFlag{Name: "nico-endpoint", Usage: "NICo REST API URL, e.g. https://nico.example.com (nico)"},
+			&cli.StringFlag{Name: "nico-org", Usage: "NICo organization of the tenant (nico)"},
+			&cli.StringFlag{Name: "nico-vpc", Usage: "ID of the NICo VPC of the instances (nico)"},
 			&cli.StringFlag{Name: "capi-infra", Usage: "CAPI infrastructure provider: metal3 or aws (capi; default: metal3)", Value: "metal3"},
 			&cli.StringFlag{Name: "capi-kubeconfig", Usage: "Kubeconfig of the Rancher 2.16 / CAPI management cluster (capi; default: ~/.kube/config)"},
 			&cli.StringFlag{Name: "capi-namespace", Usage: "Namespace on the management cluster (capi; default: fleet-default)"},
 			&cli.StringSliceFlag{Name: "control-plane-hosts", Usage: "BareMetalHosts of the control plane (metal3; comma-separated or repeated)"},
 			&cli.StringFlag{Name: "control-plane-selector", Usage: "Pick --control-planes enrolled hosts by label, e.g. cluster-role=control-plane (metal3)"},
-			&cli.StringFlag{Name: "api-vip", Usage: "Kubernetes API address on the nodes' network (metal3)"},
-			&cli.StringFlag{Name: "ingress-vip", Usage: "Ingress address on the nodes' network (metal3)"},
-			&cli.StringFlag{Name: "image-id", Usage: "Prebuilt image: an AMI ID, an image name or OCID, volume:<name>, a URL (metal3)"},
+			&cli.StringFlag{Name: "api-vip", Usage: "Kubernetes API address on the nodes' network (metal3, nico)"},
+			&cli.StringFlag{Name: "ingress-vip", Usage: "Ingress address on the nodes' network (metal3, nico)"},
+			&cli.StringFlag{Name: "image-id", Usage: "Prebuilt image: an AMI ID, an image name or OCID, volume:<name>, a URL (metal3), an operating system ID (nico)"},
 			&cli.StringFlag{Name: "image-checksum", Usage: "SHA-256 of the image at --image-id (metal3)"},
 			&cli.StringFlag{Name: "libvirt-uri", Usage: "libvirt host (libvirt provider), e.g. qemu+ssh://root@host.example.com/system"},
 			&cli.IntFlag{Name: "control-planes", Usage: "Control-plane nodes: 1, 3 or 5", Value: 1},
@@ -325,6 +328,16 @@ func renderSpec(cmd *cli.Command, p providers.Provider, dir, imageMode string) (
 		if libvirtURI == "" {
 			return nil, errors.New("--libvirt-uri is required, e.g. qemu+ssh://root@host.example.com/system")
 		}
+	case "nico":
+		var missing []string
+		for _, f := range []string{"nico-endpoint", "nico-org", "nico-vpc", "api-vip", "ingress-vip", "image-id", "control-plane-type"} {
+			if !cmd.IsSet(f) {
+				missing = append(missing, "--"+f)
+			}
+		}
+		if len(missing) > 0 {
+			return nil, fmt.Errorf("the nico provider needs %s", strings.Join(missing, ", "))
+		}
 	case "metal3":
 		var missing []string
 		for _, f := range []string{"api-vip", "ingress-vip", "image-id", "image-checksum"} {
@@ -408,6 +421,9 @@ func renderSpec(cmd *cli.Command, p providers.Provider, dir, imageMode string) (
 		"CAPIKubeconfig":       cmd.String("capi-kubeconfig"),
 		"CAPINamespace":        cmd.String("capi-namespace"),
 		"HasCPSelector":        cmd.IsSet("control-plane-selector"),
+		"NICoEndpoint":         cmd.String("nico-endpoint"),
+		"NICoOrg":              cmd.String("nico-org"),
+		"NICoVPC":              cmd.String("nico-vpc"),
 	}); err != nil {
 		return nil, err
 	}

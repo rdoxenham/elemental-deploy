@@ -26,6 +26,7 @@ platform, SHA-256, ...).
 | `oci` | qcow2 | `oraclecloud` | 10 GiB (grown to the boot volume) | a custom image, through Object Storage, set to UEFI |
 | `metal3` | qcow2 | `openstack` | 10 GiB (grown to the disk) | an HTTP server Ironic reaches (no upload command) |
 | `libvirt` | qcow2 | `qemu` | 40 GiB (node disks keep the image's size) | a volume in the libvirt storage pool |
+| `nico` | installer ISO, and `<name>-netboot/` (kernel, initrd) with `--netboot-url` | `metal` | the target disk | served over HTTP; a NICo templated iPXE operating system (`kernel-initrd` template) boots the netboot kernel and initrd (no upload command) |
 
 Options:
 
@@ -36,6 +37,24 @@ Options:
 - `--install <file>`: an `install.yaml` to start from (kernel arguments, `cryptoPolicy: fips`,
   `raw.diskSize`); the provider's Ignition platform is added to its kernel command line.
 - `--name`: default `elemental-generic-<release>-<provider>-<arch>`.
+- `--kernel-arg <arg>`: added to the installed system's kernel command line (repeatable).
+
+For `nico` (NVIDIA Infra Controller bare metal, see [providers/nico.md](providers/nico.md)):
+
+- `--install-device <disk>` (required): where the installer writes the system (`iso.device`),
+  preferably a `/dev/disk/by-id/` path that exists on every target.
+- `--netboot-url <url>`: where the ISO will be served; the build then also writes
+  `<name>-netboot/`, and `<name>.json` records its kernel, initrd and kernel command line
+  (`netboot`): what the NICo operating system definition boots.
+- `--config-url <url>`: added as `ignition.config.url`, where Ignition fetches the node
+  configuration on first boot: the instance's user data from nico-pxe
+  (`http://<nico-pxe>:8080/api/v0/cloud-init/tenant/user-data`, which answers by source address
+  and needs no DPU), or the DPU's metadata service (`http://169.254.169.254:7777/latest/user-data`).
+  Add `--kernel-arg rd.neednet=1 --kernel-arg ip=dhcp` so that the initrd brings the network up.
+
+NICo's own image-based operating systems are not used: its imager expects Ubuntu-style cloud
+images (it runs `update-grub`, grows an ext4 root and writes a cloud-init seed). See
+[examples/nico-lab](../examples/nico-lab) for a lab that boots this the way NICo does.
 
 ## Where to run it
 

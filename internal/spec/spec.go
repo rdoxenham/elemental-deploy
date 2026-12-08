@@ -81,6 +81,8 @@ type Cloud struct {
 	Compartment string `yaml:"compartment,omitempty"`
 	// Metal3 is the management cluster of the metal3 provider.
 	Metal3 *Metal3 `yaml:"metal3,omitempty"`
+	// NICo is the NVIDIA Infra Controller site of the nico provider.
+	NICo *NICo `yaml:"nico,omitempty"`
 	// CAPI configures Rancher 2.16 / Cluster API + CAPRKE2 deployments.
 	CAPI *CAPI `yaml:"capi,omitempty"`
 }
@@ -152,6 +154,37 @@ type Metal3 struct {
 	BMCCredentials string `yaml:"bmcCredentials,omitempty"`
 }
 
+// NICo is an NVIDIA Infra Controller (NICo) site, reached through its REST API as a tenant. Its
+// machines are bare-metal servers NICo discovered; elemental3-deploy provisions them as
+// instances of an operating system (image.id) with each node's Ignition config as user data.
+type NICo struct {
+	// Endpoint is the REST API's base URL, e.g. https://nico.example.com.
+	Endpoint string `yaml:"endpoint"`
+	// Org is the organization of the tenant.
+	Org string `yaml:"org"`
+	// VPC is the ID of the VPC the instances are in.
+	VPC string `yaml:"vpc"`
+	// VPCPrefix or Subnet is the ID of the network of the instances' interface. Neither: the
+	// VPC's automatic network (Flat VPCs, autoNetwork).
+	VPCPrefix string `yaml:"vpcPrefix,omitempty"`
+	Subnet    string `yaml:"subnet,omitempty"`
+	// Arch of the machines: amd64 (default) or arm64 (e.g. GB200's Grace).
+	Arch string `yaml:"arch,omitempty"`
+	// SSHKeyGroups are IDs of SSH key groups for the instances' serial console.
+	SSHKeyGroups []string `yaml:"sshKeyGroups,omitempty"`
+	// ClusterConfigURL is an http(s) directory the cluster configuration is uploaded to (PUT) and
+	// the nodes fetch it from, when it does not fit NICo's user data (32 KiB). It is stored as
+	// <url>/<cluster>/cluster.ign.
+	ClusterConfigURL string `yaml:"clusterConfigURL,omitempty"`
+	// Credentials is a file with the API credentials, kept outside the configuration directory:
+	// token, or tokenURL, clientID, clientSecret (and scope) for OAuth client credentials.
+	// Default: ~/.config/elemental-deploy/nico.yaml; $NICO_TOKEN takes precedence.
+	Credentials string `yaml:"credentials,omitempty"`
+	// CAFile verifies the API's TLS certificate; InsecureSkipTLSVerify does not verify it.
+	CAFile                string `yaml:"caFile,omitempty"`
+	InsecureSkipTLSVerify bool   `yaml:"insecureSkipTLSVerify,omitempty"`
+}
+
 // Libvirt is a libvirt host, reached over SSH.
 type Libvirt struct {
 	// URI of the libvirt daemon, e.g. qemu+ssh://root@host.example.com/system.
@@ -210,8 +243,11 @@ type Pool struct {
 	RootDeviceHints map[string]any `yaml:"rootDeviceHints,omitempty"`
 }
 
-// Host is a machine of a pool: an enrolled one (BMH), or one to enrol (BMC, BootMACAddress).
+// Host is a machine of a pool: an enrolled one (BMH), or one to enrol (BMC, BootMACAddress) on
+// metal3; a NICo machine (Machine) on nico.
 type Host struct {
+	// Machine is the ID of a NICo machine (nico), provisioned by targeted instance creation.
+	Machine string `yaml:"machine,omitempty"`
 	// BMH is the name of its BareMetalHost. For a host to enrol, the name to give it (default:
 	// the node's hostname).
 	BMH string `yaml:"bmh,omitempty"`
@@ -505,14 +541,18 @@ func validatePool(add func(string, ...any), field string, p Pool, needsInstanceT
 	for i, h := range p.Hosts {
 		f := fmt.Sprintf("%s.hosts[%d]", field, i)
 		switch {
+		case h.Machine != "":
+			if h.BMH != "" || h.BMC != "" || h.BootMACAddress != "" || h.VerifyBMCCertificate || h.RootDeviceHints != nil {
+				add("%s: machine (a NICo machine) is used alone", f)
+			}
 		case h.BMH == "" && h.BMC == "":
-			add("%s needs bmh (an enrolled BareMetalHost) or bmc and bootMACAddress (a server to enrol)", f)
+			add("%s needs bmh (an enrolled BareMetalHost), bmc and bootMACAddress (a server to enrol), or machine (a NICo machine)", f)
 		case h.BMC != "" && h.BootMACAddress == "":
 			add("%s.bootMACAddress is required with bmc", f)
 		case h.BMC == "" && (h.BootMACAddress != "" || h.VerifyBMCCertificate):
 			add("%s: bootMACAddress and verifyBMCCertificate are only used with bmc", f)
 		}
-		for _, key := range []string{h.BMH, h.BMC} {
+		for _, key := range []string{h.BMH, h.BMC, h.Machine} {
 			if key != "" && seen[key] {
 				add("%s: %s is listed twice", field, key)
 			}
