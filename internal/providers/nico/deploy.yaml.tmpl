@@ -14,7 +14,11 @@ cloud:
     # sshKeyGroups: [<id>]        # serial console access
     # Where the cluster configuration goes when it does not fit NICo's 32 KiB of user data: an
     # http(s) directory that accepts PUT (e.g. nginx with dav_methods PUT), reachable by the nodes.
+{{- if .NICoClusterConfigURL }}
+    clusterConfigURL: {{ .NICoClusterConfigURL }}
+{{- else }}
     # clusterConfigURL: http://images.example.com/clusters
+{{- end }}
     # API credentials, outside this directory: token, or tokenURL, clientID, clientSecret.
     # $NICO_TOKEN takes precedence.
     # credentials: ~/.config/elemental-deploy/nico.yaml
@@ -29,9 +33,16 @@ network:
 # A pool's machines come from an instance type, optionally narrowed by machine labels
 # (hostSelector), or are listed by machine ID (hosts: [{machine: <id>}], targeted creation).
 controlPlane:
+{{- if .ControlPlaneHosts }}
+  hosts:
+{{- range .ControlPlaneHosts }}
+    - machine: {{ . }}
+{{- end }}
+{{- else }}
   count: {{ .ControlPlanes }}   # 1, 3 or 5
   instanceType: {{ .ControlPlaneType }}
   # hostSelector: {matchLabels: {rack: r01}}
+{{- end }}
 {{ if .Pools }}
 pools:
 {{- range .Pools }}

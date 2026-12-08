@@ -67,10 +67,11 @@ func initCommand() *cli.Command {
 			&cli.StringFlag{Name: "nico-endpoint", Usage: "NICo REST API URL, e.g. https://nico.example.com (nico)"},
 			&cli.StringFlag{Name: "nico-org", Usage: "NICo organization of the tenant (nico)"},
 			&cli.StringFlag{Name: "nico-vpc", Usage: "ID of the NICo VPC of the instances (nico)"},
+			&cli.StringFlag{Name: "nico-cluster-config-url", Usage: "Directory accepting PUT for the cluster configuration, when it does not fit NICo's 32 KiB of user data (nico)"},
 			&cli.StringFlag{Name: "capi-infra", Usage: "CAPI infrastructure provider: metal3 or aws (capi; default: metal3)", Value: "metal3"},
 			&cli.StringFlag{Name: "capi-kubeconfig", Usage: "Kubeconfig of the Rancher 2.16 / CAPI management cluster (capi; default: ~/.kube/config)"},
 			&cli.StringFlag{Name: "capi-namespace", Usage: "Namespace on the management cluster (capi; default: fleet-default)"},
-			&cli.StringSliceFlag{Name: "control-plane-hosts", Usage: "BareMetalHosts of the control plane (metal3; comma-separated or repeated)"},
+			&cli.StringSliceFlag{Name: "control-plane-hosts", Usage: "Control-plane machines: BareMetalHosts (metal3) or NICo machine IDs (nico); comma-separated or repeated"},
 			&cli.StringFlag{Name: "control-plane-selector", Usage: "Pick --control-planes enrolled hosts by label, e.g. cluster-role=control-plane (metal3)"},
 			&cli.StringFlag{Name: "api-vip", Usage: "Kubernetes API address on the nodes' network (metal3, nico)"},
 			&cli.StringFlag{Name: "ingress-vip", Usage: "Ingress address on the nodes' network (metal3, nico)"},
@@ -79,7 +80,7 @@ func initCommand() *cli.Command {
 			&cli.StringFlag{Name: "libvirt-uri", Usage: "libvirt host (libvirt provider), e.g. qemu+ssh://root@host.example.com/system"},
 			&cli.IntFlag{Name: "control-planes", Usage: "Control-plane nodes: 1, 3 or 5", Value: 1},
 			&cli.StringFlag{Name: "control-plane-type", Usage: "Control-plane instance type (default: the provider's; libvirt: <vcpus>x<memory GiB>)"},
-			&cli.StringSliceFlag{Name: "pool", Usage: "Agent pool as <name>=<count>:<instance type>; on metal3 <name>=<host>,<host> or <name>=<count>:<label>=<value> (repeatable)"},
+			&cli.StringSliceFlag{Name: "pool", Usage: "Agent pool as <name>=<count>:<instance type>; <name>=<host>,<host> (metal3: BareMetalHosts, nico: machine IDs); on metal3 also <name>=<count>:<label>=<value> (repeatable)"},
 			&cli.StringFlag{Name: "image-mode", Usage: "prebuilt or build (default: prebuilt when an image is known for the release, else build)"},
 			&cli.StringFlag{Name: "butane", Usage: "Butane file with extra configuration (users, SSH keys, files, units), copied to butane.yaml"},
 			&cli.StringSliceFlag{Name: "allow-from", Usage: "CIDR allowed to reach the Kubernetes API and the ingress (repeatable; default: nobody)"},
@@ -116,7 +117,7 @@ func parsePool(v string) (poolFlag, error) {
 		return poolFlag{Name: m[1], Hosts: splitList([]string{m[2]})}, nil
 	}
 	return poolFlag{}, fmt.Errorf("invalid --pool %q: expected <name>=<count>:<instance type>, e.g. worker=2:m7g.xlarge, "+
-		"or on metal3 <name>=<host>,<host>", v)
+		"or on metal3 and nico <name>=<host>,<host>", v)
 }
 
 // labelMap writes "k=v" as the YAML flow map {k: v}.
@@ -330,10 +331,13 @@ func renderSpec(cmd *cli.Command, p providers.Provider, dir, imageMode string) (
 		}
 	case "nico":
 		var missing []string
-		for _, f := range []string{"nico-endpoint", "nico-org", "nico-vpc", "api-vip", "ingress-vip", "image-id", "control-plane-type"} {
+		for _, f := range []string{"nico-endpoint", "nico-org", "nico-vpc", "api-vip", "ingress-vip", "image-id"} {
 			if !cmd.IsSet(f) {
 				missing = append(missing, "--"+f)
 			}
+		}
+		if !cmd.IsSet("control-plane-type") && !cmd.IsSet("control-plane-hosts") {
+			missing = append(missing, "--control-plane-type or --control-plane-hosts")
 		}
 		if len(missing) > 0 {
 			return nil, fmt.Errorf("the nico provider needs %s", strings.Join(missing, ", "))
@@ -424,6 +428,7 @@ func renderSpec(cmd *cli.Command, p providers.Provider, dir, imageMode string) (
 		"NICoEndpoint":         cmd.String("nico-endpoint"),
 		"NICoOrg":              cmd.String("nico-org"),
 		"NICoVPC":              cmd.String("nico-vpc"),
+		"NICoClusterConfigURL": cmd.String("nico-cluster-config-url"),
 	}); err != nil {
 		return nil, err
 	}

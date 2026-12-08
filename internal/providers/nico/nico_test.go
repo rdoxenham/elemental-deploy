@@ -27,6 +27,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -142,6 +143,35 @@ func TestSpecTemplate(t *testing.T) {
 	// examples/nico-lab/08-cluster.sh sets it.
 	if c := strings.Count(buf.String(), "\n    # clusterConfigURL: "); c != 1 {
 		t.Errorf("deploy.yaml must have one commented clusterConfigURL line, has %d", c)
+	}
+
+	// Machines picked by ID: init --control-plane-hosts m-1 --pool worker=m-2,m-3.
+	buf.Reset()
+	if err := template.Must(template.New("").Parse(provider{}.SpecTemplate())).Execute(&buf, map[string]any{
+		"Name": "lab", "NICoEndpoint": "http://192.168.126.1:8090", "NICoOrg": "lab", "NICoVPC": "vpc-lab",
+		"ControlPlanes": 1, "ControlPlaneHosts": []string{"m-1"}, "NICoClusterConfigURL": "http://192.168.126.1:8090/public/blobs/clusters",
+		"Pools":  []map[string]any{{"Name": "worker", "Hosts": []string{"m-2", "m-3"}}},
+		"APIVIP": "192.168.126.20", "IngressVIP": "192.168.126.21", "ImageID": "os-elemental",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = spec.Parse(buf.Bytes()); err != nil {
+		t.Fatalf("%v\n%s", err, buf.String())
+	}
+	if err := (provider{}).Validate(s); err != nil {
+		t.Errorf("init's deploy.yaml with machines must be valid: %v\n%s", err, buf.String())
+	}
+	if s.Cloud.NICo.ClusterConfigURL != "http://192.168.126.1:8090/public/blobs/clusters" {
+		t.Errorf("clusterConfigURL %q\n%s", s.Cloud.NICo.ClusterConfigURL, buf.String())
+	}
+	var machines []string
+	for _, n := range s.Nodes() {
+		if n.Host != nil {
+			machines = append(machines, n.Host.Machine)
+		}
+	}
+	if !reflect.DeepEqual(machines, []string{"m-1", "m-2", "m-3"}) {
+		t.Errorf("nodes on machines %v, want m-1, m-2, m-3\n%s", machines, buf.String())
 	}
 }
 
