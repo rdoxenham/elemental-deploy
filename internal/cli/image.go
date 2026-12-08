@@ -19,6 +19,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/suse/elemental-deploy/internal/imagebuild"
 	"github.com/suse/elemental-deploy/internal/providers"
+	"github.com/suse/elemental-deploy/internal/providers/nico"
 	"github.com/suse/elemental-deploy/internal/release"
 )
 
@@ -47,12 +49,17 @@ func imageCommand() *cli.Command {
 				"then prints how to upload it. Official images come from the release build system; this is for " +
 				"development and private images.",
 			Flags: []cli.Flag{
-				&cli.StringFlag{Name: "provider", Usage: "Provider the image is for: " + strings.Join(providers.Names(), ", ") + " (the architecture is --arch)", Required: true},
+				&cli.StringFlag{Name: "provider", Usage: "Provider the image is for: " + strings.Join(imageTargetNames(), ", ") + " (the architecture is --arch)", Required: true},
 				&cli.StringFlag{Name: "release", Usage: "Release manifest (oci reference, or file:// path); default tag: the newest version", Required: true},
 				&cli.StringSliceFlag{Name: "enable", Usage: "Systemd extension of the release to build in (repeatable)"},
 				&cli.StringFlag{Name: "arch", Usage: "amd64 or arm64", Value: "amd64"},
 				&cli.StringFlag{Name: "install", Usage: "install.yaml to start from (kernel arguments, crypto policy, disk size)"},
 				&cli.IntFlag{Name: "disk-size", Usage: "Image disk size in GiB (default: the provider's)"},
+				&cli.StringSliceFlag{Name: "kernel-arg", Usage: "Argument added to the installed system's kernel command line (repeatable)"},
+				&cli.StringFlag{Name: "config-url", Usage: "nico: URL Ignition fetches the node configuration from, added as ignition.config.url " +
+					"(e.g. http://<nico-pxe>:8080" + nico.TenantUserDataPath + ", or " + nico.FMDSUserDataURL + " on hosts with a DPU)"},
+				&cli.StringFlag{Name: "install-device", Usage: "nico: disk the installer writes the system to (install.yaml iso.device), e.g. /dev/disk/by-id/..."},
+				&cli.StringFlag{Name: "netboot-url", Usage: "nico: http(s) URL the ISO will be served from; also writes <name>-netboot/ (kernel, initrd) to boot the installer from it"},
 				&cli.StringFlag{Name: "elemental-image", Usage: "Elemental container image running customize (default: " + imagebuild.DefaultElementalImage() + ")"},
 				&cli.StringFlag{Name: "output", Aliases: []string{"o"}, Usage: "Output directory (on macOS, under your home directory for podman machine)", Value: "."},
 				&cli.StringFlag{Name: "name", Usage: "Image name (default: elemental-generic-<release>-<provider>-<arch>)"},
@@ -65,9 +72,16 @@ func imageCommand() *cli.Command {
 
 func runImageBuild(ctx context.Context, cmd *cli.Command) error {
 	logger := newLogger(cmd)
-	p, err := providers.Get(cmd.String("provider"))
+	p, err := imageTarget(cmd.String("provider"))
 	if err != nil {
 		return err
+	}
+	kernelArgs := cmd.StringSlice("kernel-arg")
+	if u := cmd.String("config-url"); u != "" {
+		if p.Name() != nico.Image.Name() {
+			return fmt.Errorf("--config-url is for --provider nico; %s delivers the configuration itself", p.Name())
+		}
+		kernelArgs = append(kernelArgs, "ignition.config.url="+u)
 	}
 	if _, err := exec.LookPath("podman"); err != nil {
 		return imagebuild.ErrPodman
@@ -107,6 +121,9 @@ func runImageBuild(ctx context.Context, cmd *cli.Command) error {
 		Arch:           cmd.String("arch"),
 		Install:        install,
 		DiskSizeGB:     int(cmd.Int("disk-size")),
+		KernelArgs:     kernelArgs,
+		ISODevice:      cmd.String("install-device"),
+		NetbootURL:     cmd.String("netboot-url"),
 		ElementalImage: cmd.String("elemental-image"),
 		OutputDir:      cmd.String("output"),
 		Name:           cmd.String("name"),
@@ -117,5 +134,16 @@ func runImageBuild(ctx context.Context, cmd *cli.Command) error {
 	}
 	logger.Info("Image written to %s (%s, sha256 %s), described in %s",
 		res.Path, res.Metadata.Format, res.Metadata.SHA256[:12], res.MetadataPath)
+	if nb := res.Metadata.Netboot; nb != nil {
+		logger.Info("Netboot: serve %s at %s and %s over HTTP, then boot kernel %s and initrd %s with: %s",
+			res.Metadata.File, nb.URL, nb.Dir, nb.Kernel, nb.Initrd, nb.Cmdline)
+	}
 	return nil
 }
+
+// imageTarget is the provider an image is built for.
+func imageTarget(name string) (imagebuild.Target, error) {
+	return providers.Get(name)
+}
+
+func imageTargetNames() []string { return providers.Names() }

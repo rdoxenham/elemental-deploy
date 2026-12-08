@@ -1,0 +1,59 @@
+# elemental3-deploy: where the cluster runs and how big it is. What runs on it is in
+# release.yaml, kubernetes/ and butane.yaml next to this file.
+cluster:
+  name: {{ .Name }}
+
+cloud:
+  provider: nico
+  # The NVIDIA Infra Controller (NICo) site, through its REST API, as a tenant of the org.
+  nico:
+    endpoint: {{ .NICoEndpoint }}
+    org: {{ .NICoOrg }}
+    vpc: {{ .NICoVPC }}            # the instances' VPC
+    # vpcPrefix: <id>             # or subnet: <id>; neither: the VPC's automatic network (Flat VPCs)
+    # sshKeyGroups: [<id>]        # serial console access
+    # Where the cluster configuration goes when it does not fit NICo's 32 KiB of user data: an
+    # http(s) directory that accepts PUT (e.g. nginx with dav_methods PUT), reachable by the nodes.
+    # clusterConfigURL: http://images.example.com/clusters
+    # API credentials, outside this directory: token, or tokenURL, clientID, clientSecret.
+    # $NICO_TOKEN takes precedence.
+    # credentials: ~/.config/elemental-deploy/nico.yaml
+
+network:
+  # Addresses of the nodes' network, outside its DHCP range: the Kubernetes API and the ingress,
+  # held by Elemental's MetalLB (the nodes must share an L2 network, e.g. a Flat VPC; routed
+  # DPU networks need BGP instead).
+  apiVIP: {{ .APIVIP }}
+  ingressVIP: {{ .IngressVIP }}
+
+# A pool's machines come from an instance type, optionally narrowed by machine labels
+# (hostSelector), or are listed by machine ID (hosts: [{machine: <id>}], targeted creation).
+controlPlane:
+  count: {{ .ControlPlanes }}   # 1, 3 or 5
+  instanceType: {{ .ControlPlaneType }}
+  # hostSelector: {matchLabels: {rack: r01}}
+{{ if .Pools }}
+pools:
+{{- range .Pools }}
+  - name: {{ .Name }}
+{{- if .Hosts }}
+    hosts:
+{{- range .Hosts }}
+      - machine: {{ . }}
+{{- end }}
+{{- else }}
+    count: {{ .Count }}
+    instanceType: {{ .InstanceType }}
+{{- end }}
+{{- end }}
+{{ else }}
+pools: []
+#  - name: worker
+#    count: 2
+#    instanceType: <instance type ID>
+{{ end }}
+image:
+  # The NICo operating system that installs Elemental: a templated iPXE OS booting the netboot
+  # kernel and initrd of image build --provider nico.
+  mode: prebuilt
+  id: {{ .ImageID }}

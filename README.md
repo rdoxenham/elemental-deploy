@@ -56,7 +56,7 @@ override). An unstamped binary rejects current release manifests with `incompati
 ## Usage
 
 [`examples/`](examples) has the release manifest every test used, a Metal3 lab for the `metal3`
-provider, and cleanup scripts for test accounts; [examples/README.md](examples/README.md) walks
+provider, a NICo lab for the `nico` provider, and cleanup scripts for test accounts; [examples/README.md](examples/README.md) walks
 through a first cluster.
 
 New here? Start with [Getting Started](docs/getting-started.md).
@@ -247,6 +247,7 @@ name gets a new token, CAs and Rancher password.
 | `oci` | yes | yes: a build host uploads a qcow2 through pre-authenticated requests, imported as a custom image |
 | `libvirt` | yes | yes, on the libvirt host |
 | `metal3` | yes (an image URL) | not yet |
+| `nico` | yes (a NICo operating system) | not yet |
 
 A build runs when the configuration changes; scaling pools does not rebuild. After a failed
 build, `elemental3-deploy apply --rebuild` builds again.
@@ -268,6 +269,8 @@ OCI custom image, a pool volume); see
   Turtles), Metal3 infrastructure, see [docs/providers/capi.md](docs/providers/capi.md).
 - `metal3` (experimental): servers enrolled in a Metal3 management cluster (SUSE Edge style),
   provisioned with Ironic, see [docs/providers/metal3.md](docs/providers/metal3.md).
+- `nico` (experimental): bare-metal servers managed by NVIDIA Infra Controller (NICo), provisioned
+  as NICo instances through its REST API, see [docs/providers/nico.md](docs/providers/nico.md).
 - `libvirt`: virtual machines on a libvirt host over SSH, see [docs/providers/libvirt.md](docs/providers/libvirt.md).
 
 ## AWS

@@ -397,6 +397,15 @@ func (d *Deployment) Apply(ctx context.Context) error {
 	}
 	creating := !deployed
 	if nm, ok := d.provider.(providers.NodesManager); ok {
+		if cfg.clusterConfig != nil {
+			up, ok := d.provider.(providers.ClusterConfigUploader)
+			if !ok {
+				return fmt.Errorf("the %s provider cannot upload the shared cluster configuration", d.provider.Name())
+			}
+			if err := up.UploadClusterConfig(ctx, d.spec, cfg.clusterConfig, d.logger); err != nil {
+				return err
+			}
+		}
 		if err := nm.ApplyNodes(ctx, d.spec, image, cfg.userData, d.logger); err != nil {
 			return err
 		}

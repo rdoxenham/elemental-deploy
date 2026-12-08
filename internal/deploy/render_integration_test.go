@@ -37,6 +37,7 @@ import (
 	_ "github.com/suse/elemental-deploy/internal/providers/gcp"
 	_ "github.com/suse/elemental-deploy/internal/providers/libvirt"
 	_ "github.com/suse/elemental-deploy/internal/providers/metal3"
+	_ "github.com/suse/elemental-deploy/internal/providers/nico"
 	_ "github.com/suse/elemental-deploy/internal/providers/oci"
 	"github.com/suse/elemental-deploy/internal/release"
 	"github.com/suse/elemental-deploy/internal/spec"

@@ -1,0 +1,13 @@
+# The kind cluster of nico-ctl: NICo's services the lab servers reach are published on the VM's
+# address through NodePorts (see real.env). Tilt requires a context named kind-*.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: nico
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - {containerPort: 30067, hostPort: 67, protocol: UDP}     # Kea (relayed DHCP)
+      - {containerPort: 30080, hostPort: 80, protocol: TCP}     # nico-pxe
+      - {containerPort: 30080, hostPort: 8080, protocol: TCP}   # nico-pxe
+      - {containerPort: 31079, hostPort: 443, protocol: TCP}    # nico-api (Scout)
+      - {containerPort: 31079, hostPort: 1079, protocol: TCP}   # nico-api

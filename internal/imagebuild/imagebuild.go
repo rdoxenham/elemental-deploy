@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,6 +43,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/klauspost/compress/gzip"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/suse/elemental/v3/pkg/log"
 	elementalversion "github.com/suse/elemental/v3/version"
@@ -64,8 +66,16 @@ func DefaultElementalImage() string {
 // Arches maps the supported architectures (GOARCH names) to the names images use.
 var Arches = map[string]string{"amd64": "x86_64", "arm64": "arm64"}
 
+// Target is what an image is built for: a provider, or an image-only target (nico) that
+// has no deploy support yet. Every providers.Provider is a Target.
+type Target interface {
+	Name() string
+	IgnitionPlatformID() string
+	GenericImage() providers.GenericImage
+}
+
 type Options struct {
-	Provider providers.Provider
+	Provider Target
 	// Catalog is the release, as read from ManifestURI (oci:// or an absolute file://).
 	Catalog *release.Catalog
 	// Extensions are the systemd extensions of the release to build in.
@@ -77,6 +87,16 @@ type Options struct {
 	Install string
 	// DiskSizeGB overrides the provider's default image size.
 	DiskSizeGB int
+	// KernelArgs are added to the installed system's kernel command line, e.g.
+	// ignition.config.url=<url> for platforms whose Ignition config is fetched from a URL.
+	KernelArgs []string
+	// ISODevice is the disk an installer ISO installs to (install.yaml iso.device). Required
+	// for ISO targets.
+	ISODevice string
+	// NetbootURL is where the built ISO will be served from (install.yaml iso.netbootURL):
+	// when set, the build also writes <name>-netboot/ with the kernel and initrd that boot
+	// the installer from that URL.
+	NetbootURL string
 	// ElementalImage runs customize. Default: DefaultElementalImage.
 	ElementalImage string
 	// OutputDir receives the image and its metadata; it must be visible to podman (on macOS,
@@ -106,8 +126,23 @@ type Metadata struct {
 	Extensions     []string  `json:"extensions,omitempty"`
 	ElementalImage string    `json:"elementalImage"`
 	Created        time.Time `json:"created"`
+	// KernelArgs were added to the installed system's kernel command line.
+	KernelArgs []string `json:"kernelArgs,omitempty"`
+	// Netboot describes the network-boot artifacts of an installer ISO.
+	Netboot *Netboot `json:"netboot,omitempty"`
 	// Uploads are where the image was uploaded (image upload).
 	Uploads []providers.UploadedImage `json:"uploads,omitempty"`
+}
+
+// Netboot is what network-boots an installer ISO: an iPXE "kernel <Kernel> <Cmdline>" and
+// "initrd <Initrd>", with the files served over HTTP. Paths are relative to the output
+// directory. Cmdline fetches the ISO from the netboot URL it was built with.
+type Netboot struct {
+	Dir     string `json:"dir"`
+	Kernel  string `json:"kernel"`
+	Initrd  string `json:"initrd"`
+	Cmdline string `json:"cmdline,omitempty"`
+	URL     string `json:"isoURL"`
 }
 
 // MetadataPath is the metadata file of an image file (or the metadata file itself).
@@ -235,8 +270,64 @@ func ConfigFiles(o Options) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	install, err = installSettings(install, o)
+	if err != nil {
+		return nil, err
+	}
 	files[configdir.InstallPath] = install
 	return files, nil
+}
+
+// installSettings adds the build's kernel arguments and, for an installer ISO, the install
+// device and netboot URL to install.yaml.
+func installSettings(install string, o Options) (string, error) {
+	iso := o.Provider.GenericImage().Format == "iso"
+	switch {
+	case iso && o.ISODevice == "":
+		return "", fmt.Errorf("%s builds an installer ISO: the install device is required (iso.device)", o.Provider.Name())
+	case !iso && (o.ISODevice != "" || o.NetbootURL != ""):
+		return "", fmt.Errorf("the install device and netboot URL are only used for installer ISOs, not %s images",
+			o.Provider.GenericImage().Format)
+	}
+	for _, arg := range o.KernelArgs {
+		if arg == "" || strings.ContainsAny(arg, " \t\n") {
+			return "", fmt.Errorf("invalid kernel argument %q: one argument per value, without spaces", arg)
+		}
+	}
+	if o.NetbootURL != "" {
+		u, err := url.Parse(o.NetbootURL)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return "", fmt.Errorf("netboot URL must be an http(s) URL of the ISO, got %q", o.NetbootURL)
+		}
+	}
+	if len(o.KernelArgs) == 0 && !iso {
+		return install, nil
+	}
+
+	m := map[string]any{}
+	if err := yaml.Unmarshal([]byte(install), &m); err != nil {
+		return "", err
+	}
+	if len(o.KernelArgs) > 0 {
+		cmdline, _ := m["kernelCmdLine"].(string)
+		m["kernelCmdLine"] = strings.TrimSpace(cmdline + " " + strings.Join(o.KernelArgs, " "))
+	}
+	if iso {
+		isoCfg, _ := m["iso"].(map[string]any)
+		if isoCfg == nil {
+			isoCfg = map[string]any{}
+		}
+		isoCfg["device"] = o.ISODevice
+		if o.NetbootURL != "" {
+			isoCfg["netbootURL"] = o.NetbootURL
+		}
+		m["iso"] = isoCfg
+	}
+	data, err := yaml.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 // Build builds the image into OutputDir and writes its metadata next to it.
@@ -257,6 +348,13 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 	target := filepath.Join(out, o.Name+"."+gi.Extension)
 	if _, err := os.Stat(target); err == nil {
 		return nil, fmt.Errorf("%s exists: remove it or choose another --name", target)
+	}
+	netbootTarget := ""
+	if o.NetbootURL != "" {
+		netbootTarget = filepath.Join(out, o.Name+"-netboot")
+		if _, err := os.Stat(netbootTarget); err == nil {
+			return nil, fmt.Errorf("%s exists: remove it or choose another --name", netbootTarget)
+		}
 	}
 
 	// The work directory is mounted into the customize container: it must be a path podman
@@ -294,6 +392,23 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 		return nil, fmt.Errorf("customize produced no image-*.%s", gi.Format)
 	}
 	image := built[0]
+	var netboot *Netboot
+	if netbootTarget != "" {
+		// customize writes the netboot directory next to the ISO, named after it.
+		src := strings.TrimSuffix(image, filepath.Ext(image)) + "-netboot"
+		if _, err := os.Stat(src); err != nil {
+			return nil, fmt.Errorf("customize produced no netboot directory %s: %w", filepath.Base(src), err)
+		}
+		if err := os.Rename(src, netbootTarget); err != nil {
+			if err := os.CopyFS(netbootTarget, os.DirFS(src)); err != nil {
+				return nil, fmt.Errorf("moving the netboot directory: %w", err)
+			}
+		}
+		netboot, err = describeNetboot(out, netbootTarget, o.NetbootURL)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if gi.Convert != "" {
 		// qemu-img from the same Elemental container image: nothing to install.
 		converted := filepath.Join(work, o.Name+"."+gi.Extension)
@@ -343,6 +458,7 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 		Provider: o.Provider.Name(), PlatformID: o.Provider.IgnitionPlatformID(), Arch: Arches[o.Arch],
 		Release: o.Catalog.URI, Kubernetes: o.Catalog.Kubernetes, Extensions: exts,
 		ElementalImage: o.ElementalImage, Created: time.Now().UTC().Truncate(time.Second),
+		KernelArgs: o.KernelArgs, Netboot: netboot,
 	}
 	data, err := json.MarshalIndent(md, "", "  ")
 	if err != nil {
@@ -481,6 +597,41 @@ func tarGz(src, dst, name string) (err error) {
 		return err
 	}
 	return zw.Close()
+}
+
+// describeNetboot finds the kernel, initrd and kernel command line of a netboot directory
+// written by customize: boot/vmlinuz, boot/initrd and the "linux" line of boot/grub2/grub.cfg.
+func describeNetboot(out, dir, isoURL string) (*Netboot, error) {
+	rel := func(p string) string {
+		r, err := filepath.Rel(out, p)
+		if err != nil {
+			return p
+		}
+		return r
+	}
+	nb := &Netboot{Dir: rel(dir), URL: isoURL}
+	for _, f := range []struct {
+		dst  *string
+		name string
+	}{{&nb.Kernel, "vmlinuz"}, {&nb.Initrd, "initrd"}} {
+		p := filepath.Join(dir, "boot", f.name)
+		if _, err := os.Stat(p); err != nil {
+			return nil, fmt.Errorf("netboot directory lacks boot/%s: %w", f.name, err)
+		}
+		*f.dst = rel(p)
+	}
+	cfg, err := os.ReadFile(filepath.Join(dir, "boot", "grub2", "grub.cfg"))
+	if err != nil {
+		return nb, nil // the command line is a convenience: the files are what matter
+	}
+	for _, line := range strings.Split(string(cfg), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 2 && fields[0] == "linux" {
+			nb.Cmdline = strings.Join(fields[2:], " ")
+			break
+		}
+	}
+	return nb, nil
 }
 
 func checksum(path string) (string, int64, error) {
