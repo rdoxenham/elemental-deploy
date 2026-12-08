@@ -68,6 +68,9 @@ if [ -z "$(named "allocation?siteId=$SITE" "$PREFIX-machines")" ]; then
       allocationConstraints: [{resourceType: "InstanceType", resourceTypeId: $r, constraintType: "Reserved", constraintValue: $c}]}')" >/dev/null
 fi
 echo "allocated $BM_HOSTS $PREFIX machines to the tenant"
+# Instances on chosen machines (deploy.yaml hosts: [{machine: <id>}]) need the tenant's
+# targeted instance creation capability, on its account with the provider.
+"$here/nico.sh" allow-targeted | grep -E '^(The |chosen)' | sed 's/^/  /'
 
 # The Flat VPC, and the HostInband network bound to it.
 VPC=$(named "vpc?siteId=$SITE" "$PREFIX")

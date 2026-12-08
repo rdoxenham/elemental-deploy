@@ -21,7 +21,7 @@ if [ $((CONTROL_PLANES + WORKERS)) -gt "$HOSTS" ]; then
   echo "$CONTROL_PLANES control-plane and $WORKERS worker nodes need more than the $HOSTS servers (HOSTS)" >&2
   exit 1
 fi
-[ -x "$ELEMENTAL_DEPLOY" ] || { echo "Set ELEMENTAL_DEPLOY to elemental3-deploy (not at $ELEMENTAL_DEPLOY)" >&2; exit 1; }
+[ -x "$ELEMENTAL_DEPLOY" ] || { echo "No elemental3-deploy at $ELEMENTAL_DEPLOY: make build in the repository, or set ELEMENTAL_DEPLOY" >&2; exit 1; }
 [ -f "$manifest" ] || { echo "No release manifest at $manifest" >&2; exit 1; }
 
 butane=$(mktemp)

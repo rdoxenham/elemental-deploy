@@ -14,7 +14,7 @@ cd "$(dirname "$0")"
 MANIFEST=${1:?release manifest file or URL}
 case $MANIFEST in *://*) RELEASE=$MANIFEST ;; *) RELEASE=file://$(realpath "$MANIFEST") ;; esac
 shift
-[ -x "$ELEMENTAL_DEPLOY" ] || { echo "Build elemental3-deploy first (make build), or set ELEMENTAL_DEPLOY" >&2; exit 1; }
+[ -x "$ELEMENTAL_DEPLOY" ] || { echo "No elemental3-deploy at $ELEMENTAL_DEPLOY: make build in the repository, or set ELEMENTAL_DEPLOY" >&2; exit 1; }
 
 mkdir -p "$IMAGES" "$STATE"
 name=${IMAGE_NAME:-elemental-nico-lab}

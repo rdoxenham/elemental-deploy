@@ -94,7 +94,9 @@ image: {mode: prebuilt, id: <operating system ID>}
 
 `elemental3-deploy init --provider nico --nico-endpoint … --nico-org … --nico-vpc … --api-vip …
 --ingress-vip … --image-id … --control-plane-type <instance type> [--pool worker=16:<instance type>]`
-writes it.
+writes it. To place nodes on chosen machines instead, `--control-plane-hosts <machine ID>,…` and
+`--pool worker=<machine ID>,<machine ID>` list them (`hosts: [{machine: <ID>}]`, targeted instance
+creation). `--nico-cluster-config-url <URL>` sets `clusterConfigURL`.
 
 **Credentials**, outside the configuration directory: `$NICO_TOKEN` (a bearer token), else the
 file `cloud.nico.credentials` (default `~/.config/elemental-deploy/nico.yaml`; missing: no

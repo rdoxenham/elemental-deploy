@@ -52,7 +52,7 @@ IMAGE_NAME=elemental-nico-real TENANT_CLOUDINIT_URL=http://192.168.126.10/api/v0
 # Where you deploy from (tunnel to 18388 and 18082 as above, ssh to nico-ctl):
 ./32-expected-machines.sh  # register the servers; waits until NICo has ingested them (Ready)
 ./33-tenant-flat.sh        # instance type, allocation, Flat VPC (+ lab-inband bound), the OS
-ELEMENTAL_DEPLOY=... ./34-cluster-bm.sh ~/clusters/nico-bm
+./34-cluster-bm.sh ~/clusters/nico-bm
 cd ~/clusters/nico-bm && elemental3-deploy plan && elemental3-deploy apply --watch
 ```
 
@@ -79,6 +79,47 @@ a VM's console with `virsh console nico-bm-0` for Scout); then the instances in 
 NICo's sushy guide predates its current Redfish client: what that client needs and sushy-tools
 lacks (a SessionService, a served FirmwareInventory, the manager's ethernet interfaces) is
 covered by the site config, the templates and the shim above.
+
+### A tenant's view: from a VPC to a cluster
+
+`nico.sh` is NICo's REST API at the command line (`nico.sh --help`). With the site onboarded
+(machines in an instance type, allocated to the tenant: 32 and 33 above), a tenant needs little
+more than a VPC and an operating system, then `init` with what NICo returns (bash or zsh):
+
+```
+./nico.sh machines                      # every machine of the site
+./nico.sh types                         # the instance types the tenant may use, and free machines
+./nico.sh vpc-create demo               # a Flat VPC; the lab network is bound to it
+./nico.sh os-create demo-os             # the Elemental installer, from the lab host
+eval "$(VPC_NAME=demo OS_NAME=demo-os ./nico.sh info)"     # NICO_ENDPOINT, NICO_ORG, NICO_VPC, OS_ID
+read CP W1 W2 <<<"$(./nico.sh pick 3 | xargs)"              # three free machines
+
+elemental3-deploy init --provider nico \
+  --release oci://registry.suse.com/elemental/rke2/rke2-manifest:1.37 --enable cert-manager \
+  --nico-endpoint "$NICO_ENDPOINT" --nico-org "$NICO_ORG" --nico-vpc "$NICO_VPC" \
+  --nico-cluster-config-url http://192.168.126.1:8090/public/blobs/clusters \
+  --image-id "$OS_ID" --api-vip 192.168.126.20 --ingress-vip 192.168.126.21 \
+  --control-plane-hosts "$CP" --pool "worker=$W1,$W2" \
+  ~/clusters/nico-demo
+cd ~/clusters/nico-demo && elemental3-deploy plan && elemental3-deploy apply --watch
+./nico.sh instances demo                # meanwhile: the instances, their machines and addresses
+```
+
+`--control-plane-hosts` and `--pool worker=<id>,<id>` place the nodes on those machines
+(targeted instance creation, which the provider allows per tenant: 33-tenant-flat.sh does, or
+`nico.sh allow-targeted`; `nico.sh tenant` shows it); `--control-plane-type <instance type>` and
+`--pool worker=2:<type>` let NICo choose instead. The cluster configuration does not fit NICo's 32 KiB of user data, hence
+`--nico-cluster-config-url` (the lab host's 03-pxe.sh accepts it). For SSH to the nodes, add
+`--butane` with a root key, as 08-cluster.sh writes. `35-cluster-demo.sh <dir>` does the same in
+one step.
+
+The lab network serves one VPC at a time: `vpc-create` moves it from a VPC without instances, so
+destroy the previous cluster first (`elemental3-deploy destroy` in its directory), which also
+frees its machines. For a site with only the demo's VPC and operating system, remove the earlier
+ones once the lab network has moved: `nico.sh vpc-delete elemental-bm`, `nico.sh os-delete
+elemental-bm` (33-tenant-flat.sh makes them again when run). Machines, the instance type and its
+allocation stay: they are the site's inventory and the provider's onboarding. The scripts use the `elemental3-deploy` on your PATH, else the one built in
+this repository (`make build`); set `ELEMENTAL_DEPLOY` for another.
 
 ## Credentials for the real REST API
 
@@ -108,7 +149,7 @@ forwarded to localhost (`ssh -f -N -L 18388:localhost:18388 -L 18082:localhost:1
 
 ```
 ./30-tenant-mat.sh                         # instance type, allocations, IP block, VPC, subnet, OS
-ELEMENTAL_DEPLOY=... ./31-cluster-mat.sh ~/clusters/nico-mat
+./31-cluster-mat.sh ~/clusters/nico-mat
 cd ~/clusters/nico-mat && elemental3-deploy plan && elemental3-deploy apply --watch
 ```
 
